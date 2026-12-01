@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Every signed-in user can read/write only their own data.
+    match /users/{uid}/kv/{key} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Old shared data from before accounts existed. Only the original owner
+    // (verified email) can read it, once, to copy it into their own account.
+    match /debt_tracker/{key} {
+      allow read: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'enkhjin08@gmail.com';
+      allow write: if false;
+    }
+  }
+}

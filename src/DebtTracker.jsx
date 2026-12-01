@@ -20,7 +20,17 @@ import {
   PiggyBank,
   ArrowLeft,
 } from "lucide-react";
-import { storage, getConfig, setConfig, clearConfig, testConnection } from "./storage.js";
+import { storage } from "./storage.js";
+import {
+  watchUser,
+  signIn,
+  signUp,
+  resetPassword,
+  signOutUser,
+  resendVerification,
+  refreshUser,
+  authErrorMessage,
+} from "./auth.js";
 
 // ---------- Design tokens ----------
 const COLORS = {
@@ -622,138 +632,209 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
 }
 
 
-// ---------- Firebase setup screen ----------
-function FirebaseSetup({ onConfigured }) {
-  const [projectId, setProjectId] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [loading, setLoading] = useState(false);
+// ---------- Sign in / sign up ----------
+function AuthScreen() {
+  const [mode, setMode] = useState("signin"); // "signin" | "signup" | "reset"
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
 
-  async function handleConnect() {
-    if (!projectId.trim() || !apiKey.trim()) {
-      setError("Project ID болон API Key хоёуланг оруулна уу.");
+  function switchMode(next) {
+    setMode(next);
+    setError("");
+    setInfo("");
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    if (busy) return;
+    const mail = email.trim();
+    if (!mail) {
+      setError("Имэйлээ оруулна уу.");
       return;
     }
-    setLoading(true);
+    if (mode !== "reset" && !password) {
+      setError("Нууц үгээ оруулна уу.");
+      return;
+    }
+    setBusy(true);
     setError("");
+    setInfo("");
     try {
-      const cfg = { projectId: projectId.trim(), apiKey: apiKey.trim() };
-      await testConnection(cfg);
-      setConfig(cfg);
-      onConfigured(cfg);
-    } catch (e) {
-      setError("Холбогдож чадсангүй: " + e.message);
+      if (mode === "signin") {
+        await signIn(mail, password);
+      } else if (mode === "signup") {
+        await signUp(mail, password);
+      } else {
+        await resetPassword(mail);
+        setInfo("Нууц үг сэргээх холбоосыг имэйл рүү чинь илгээлээ. Spam хавтсаа бас шалгаарай.");
+      }
+    } catch (err) {
+      setError(authErrorMessage(err));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
+
+  const titles = {
+    signin: "Нэвтрэх",
+    signup: "Бүртгүүлэх",
+    reset: "Нууц үг сэргээх",
+  };
+  const submitLabels = {
+    signin: busy ? "Нэвтэрч байна..." : "Нэвтрэх",
+    signup: busy ? "Бүртгэж байна..." : "Бүртгүүлэх",
+    reset: busy ? "Илгээж байна..." : "Сэргээх холбоос илгээх",
+  };
+
+  const inputStyle = {
+    border: `1px solid ${COLORS.line}`,
+    background: COLORS.paper,
+    color: COLORS.ink,
+  };
 
   return (
     <div
       className="min-h-screen flex items-center justify-center px-4"
       style={{ background: COLORS.paper, fontFamily: "'Inter', sans-serif" }}
     >
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=IBM+Plex+Mono:wght@500&display=swap');`}</style>
-      <div
-        className="w-full max-w-md rounded-2xl p-6"
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&display=swap');`}</style>
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-sm rounded-2xl p-6"
         style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
       >
+        <div className="flex justify-center mb-4">
+          <img src="/icons/icon-192.png" alt="" width="56" height="56" style={{ borderRadius: 14 }} />
+        </div>
         <h1
-          className="text-lg font-semibold mb-1"
+          className="text-lg font-semibold text-center mb-1"
           style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
         >
-          Firebase холболт
+          {titles[mode]}
         </h1>
-        <p className="text-xs mb-4" style={{ color: COLORS.inkSoft }}>
-          Firebase Console → Project settings → General хэсгээс мэдээллийг хуулна уу.
+        <p className="text-xs text-center mb-5" style={{ color: COLORS.inkSoft }}>
+          {mode === "signup"
+            ? "Өөрийн зээл, төлбөрийн хуанлиа үүсгээрэй. Өгөгдөл чинь зөвхөн чамд харагдана."
+            : mode === "reset"
+            ? "Бүртгэлтэй имэйлээ оруулбал нууц үг шинээр тохируулах холбоос очно."
+            : "Зээл, төлбөрийн хуанлиа үргэлжлүүлэхийн тулд нэвтэрнэ үү."}
         </p>
 
         <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
-          Project ID
+          Имэйл
         </label>
         <input
-          value={projectId}
-          onChange={(e) => setProjectId(e.target.value)}
-          placeholder="my-project-12345"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="name@gmail.com"
           className="w-full rounded-lg px-3 py-2 text-sm outline-none mb-3"
-          style={{
-            border: `1px solid ${COLORS.line}`,
-            background: COLORS.paper,
-            color: COLORS.ink,
-            fontFamily: "'IBM Plex Mono', monospace",
-          }}
+          style={inputStyle}
         />
 
-        <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
-          Web API Key
-        </label>
-        <input
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          type="password"
-          placeholder="AIza..."
-          className="w-full rounded-lg px-3 py-2 text-sm outline-none mb-3"
-          style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }}
-        />
-
-        <div
-          className="rounded-lg p-3 mb-4 text-xs space-y-1"
-          style={{ background: COLORS.ochreSoft, color: COLORS.ochre }}
-        >
-          <p className="font-medium">Firestore-д хийх нэг удаагийн тохиргоо:</p>
-          <p>1. Firebase Console → Firestore Database → Rules таб</p>
-          <p>2. Доорх дүрмийг оруулаад Publish дар:</p>
-          <pre className="mt-1 p-2 rounded text-xs overflow-x-auto" style={{ background: "rgba(0,0,0,0.06)" }}>{`rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /debt_tracker/{doc=**} {
-      allow read, write: if true;
-    }
-  }
-}`}</pre>
-        </div>
+        {mode !== "reset" && (
+          <>
+            <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
+              Нууц үг {mode === "signup" && "(дор хаяж 6 тэмдэгт)"}
+            </label>
+            <input
+              type="password"
+              autoComplete={mode === "signup" ? "new-password" : "current-password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none mb-3"
+              style={inputStyle}
+            />
+          </>
+        )}
 
         {error && (
-          <p className="text-xs mb-2" style={{ color: COLORS.wine }}>
+          <p className="text-xs mb-3" style={{ color: COLORS.wine }}>
             {error}
+          </p>
+        )}
+        {info && (
+          <p className="text-xs mb-3" style={{ color: COLORS.forest }}>
+            {info}
           </p>
         )}
 
         <button
-          disabled={loading}
-          onClick={handleConnect}
+          type="submit"
+          disabled={busy}
           className="w-full rounded-lg py-2.5 text-sm font-medium"
-          style={{ background: COLORS.ink, color: COLORS.cream, opacity: loading ? 0.6 : 1 }}
+          style={{ background: COLORS.ink, color: COLORS.cream, opacity: busy ? 0.6 : 1 }}
         >
-          {loading ? "Холбогдож байна..." : "Холбох"}
+          {submitLabels[mode]}
         </button>
-      </div>
+
+        <div className="mt-4 flex flex-col items-center gap-1.5 text-xs" style={{ color: COLORS.inkSoft }}>
+          {mode === "signin" && (
+            <>
+              <button type="button" onClick={() => switchMode("reset")} className="underline">
+                Нууц үгээ мартсан уу?
+              </button>
+              <button type="button" onClick={() => switchMode("signup")} className="underline">
+                Бүртгэл байхгүй юу? Бүртгүүлэх
+              </button>
+            </>
+          )}
+          {mode === "signup" && (
+            <button type="button" onClick={() => switchMode("signin")} className="underline">
+              Бүртгэлтэй юу? Нэвтрэх
+            </button>
+          )}
+          {mode === "reset" && (
+            <button type="button" onClick={() => switchMode("signin")} className="underline">
+              Нэвтрэх рүү буцах
+            </button>
+          )}
+        </div>
+      </form>
     </div>
   );
 }
 
 // ---------- PIN lock screen ----------
-const APP_PIN = "0302";
-const SAVINGS_PIN = "1122"; // Хадгаламжийн цэсний тусдаа код — өөрчлөхийг хүсвэл энэ мөрийг засна уу
-
-function PinLock({ onUnlock, pin: correctPin = APP_PIN, title = "Санхүүгийн дэвтэр", subtitle }) {
+function PinLock({ onUnlock, onCreate, pin: correctPin, title = "Санхүүгийн дэвтэр", subtitle }) {
+  // onCreate => first-time setup: type a new code twice. Otherwise: check against `pin`.
   const [pin, setPin] = useState("");
   const [shake, setShake] = useState(false);
+  const [firstPin, setFirstPin] = useState(null);
+
+  function fail() {
+    setShake(true);
+    setTimeout(() => {
+      setShake(false);
+      setPin("");
+      setFirstPin(null);
+    }, 500);
+  }
 
   function press(d) {
     if (pin.length >= 4 || shake) return;
     const next = pin + d;
     setPin(next);
-    if (next.length === 4) {
-      if (next === correctPin) {
-        setTimeout(() => onUnlock(), 150);
-      } else {
-        setShake(true);
+    if (next.length !== 4) return;
+    if (onCreate) {
+      if (firstPin === null) {
         setTimeout(() => {
-          setShake(false);
+          setFirstPin(next);
           setPin("");
-        }, 500);
+        }, 150);
+      } else if (next === firstPin) {
+        setTimeout(() => onCreate(next), 150);
+      } else {
+        fail();
       }
+    } else if (next === correctPin) {
+      setTimeout(() => onUnlock(), 150);
+    } else {
+      fail();
     }
   }
 
@@ -792,7 +873,11 @@ function PinLock({ onUnlock, pin: correctPin = APP_PIN, title = "Санхүүг�
           {title}
         </h1>
         <p className="text-xs" style={{ color: shake ? COLORS.wine : COLORS.inkSoft }}>
-          {shake ? "Код буруу байна, дахин оролдоорой" : (subtitle || "Нэвтрэх кодоо оруулна уу")}
+          {shake
+            ? (onCreate ? "Код таарсангүй, эхнээс нь оруулна уу" : "Код буруу байна, дахин оролдоорой")
+            : (onCreate && firstPin !== null
+                ? "Кодоо дахин оруулж баталгаажуулна уу"
+                : (subtitle || "Нэвтрэх кодоо оруулна уу"))}
         </p>
       </div>
 
@@ -861,7 +946,7 @@ function fmtSavings(n) {
 }
 
 function SavingsSection({ onBack }) {
-  const [data, setData] = useState({ goal: 50000000, start: 11000000, entries: [] });
+  const [data, setData] = useState({ goal: 0, start: 0, entries: [] });
   const [loaded, setLoaded] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [amount, setAmount] = useState("");
@@ -875,7 +960,7 @@ function SavingsSection({ onBack }) {
     let cancelled = false;
     (async () => {
       try {
-        const res = await storage.get("savings-data");
+        const res = await storage.getOrMigrate("savings-data");
         if (!cancelled && res && res.value) {
           setData(JSON.parse(res.value));
         }
@@ -1197,17 +1282,20 @@ function SavingsSection({ onBack }) {
 }
 
 // ---------- Settings modal ----------
-function SettingsModal({ firebaseConfig, onClose, onDisconnect }) {
-  const [copied, setCopied] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+function SettingsModal({ user, onClose, onSignOut, onResetSavingsPin, onResendVerification }) {
+  const [confirmingPin, setConfirmingPin] = useState(false);
+  const [sent, setSent] = useState(false);
 
-  async function copyProjectId() {
+  async function handleResend() {
     try {
-      await navigator.clipboard.writeText(firebaseConfig.projectId);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch (e) {}
+      await onResendVerification();
+      setSent(true);
+    } catch (e) {
+      setSent(false);
+    }
   }
+
+  const rowStyle = { background: COLORS.paper, border: `1px solid ${COLORS.line}` };
 
   return (
     <div
@@ -1224,45 +1312,67 @@ function SettingsModal({ firebaseConfig, onClose, onDisconnect }) {
           <h2 className="text-lg font-semibold" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>
             Тохиргоо
           </h2>
-          <button onClick={onClose} style={{ color: COLORS.inkSoft }}><X size={20} /></button>
+          <button onClick={onClose} aria-label="Хаах" style={{ color: COLORS.inkSoft }}>
+            <X size={20} />
+          </button>
         </div>
 
-        <p className="text-xs mb-1" style={{ color: COLORS.inkSoft }}>Firebase Project ID</p>
-        <div className="flex items-center gap-2 rounded-lg px-3 py-2 mb-4"
-          style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}` }}>
-          <span className="text-xs flex-1 truncate"
-            style={{ fontFamily: "'IBM Plex Mono', monospace", color: COLORS.ink }}>
-            {firebaseConfig.projectId}
-          </span>
-          <button onClick={copyProjectId} style={{ color: COLORS.inkSoft }}><Copy size={14} /></button>
+        <p className="text-xs mb-1" style={{ color: COLORS.inkSoft }}>Нэвтэрсэн бүртгэл</p>
+        <div className="rounded-lg px-3 py-2 mb-1" style={rowStyle}>
+          <span className="text-sm break-all" style={{ color: COLORS.ink }}>{user.email}</span>
         </div>
-        {copied && <p className="text-xs mb-2" style={{ color: COLORS.forest }}>Хуулагдсан.</p>}
+        {!user.emailVerified && (
+          <p className="text-xs mb-3" style={{ color: COLORS.ochre }}>
+            Имэйл баталгаажаагүй.{" "}
+            <button onClick={handleResend} className="underline">
+              {sent ? "Илгээлээ" : "Дахин илгээх"}
+            </button>
+          </p>
+        )}
+        <div className="mb-4" />
 
-        {!confirming ? (
-          <button onClick={() => setConfirming(true)}
-            className="w-full rounded-lg py-2.5 text-sm font-medium"
-            style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.wine }}>
-            Холболтыг тасалж шинээр тохируулах
+        {!confirmingPin ? (
+          <button
+            onClick={() => setConfirmingPin(true)}
+            className="w-full rounded-lg py-2.5 text-sm mb-2"
+            style={{ ...rowStyle, color: COLORS.ink }}
+          >
+            Хадгаламжийн кодыг солих
           </button>
         ) : (
-          <div className="space-y-2">
-            <p className="text-xs" style={{ color: COLORS.wine }}>
-              Firebase дахь дата устахгүй, зөвхөн энэ browser-н холболт тасарна. Үргэлжлүүлэх үү?
+          <div className="mb-2 space-y-2">
+            <p className="text-xs" style={{ color: COLORS.inkSoft }}>
+              Хадгаламжийн хуучин код устаж, дараагийн удаа нээхэд шинэ код үүсгэнэ. Үргэлжлүүлэх үү?
             </p>
             <div className="flex gap-2">
-              <button onClick={() => setConfirming(false)}
+              <button
+                onClick={() => setConfirmingPin(false)}
                 className="flex-1 rounded-lg py-2 text-sm"
-                style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}>
+                style={{ ...rowStyle, color: COLORS.ink }}
+              >
                 Болих
               </button>
-              <button onClick={onDisconnect}
+              <button
+                onClick={() => {
+                  onResetSavingsPin();
+                  setConfirmingPin(false);
+                }}
                 className="flex-1 rounded-lg py-2 text-sm font-medium"
-                style={{ background: COLORS.wine, color: COLORS.cream }}>
-                Тийм, тасал
+                style={{ background: COLORS.ink, color: COLORS.cream }}
+              >
+                Тийм
               </button>
             </div>
           </div>
         )}
+
+        <button
+          onClick={onSignOut}
+          className="w-full rounded-lg py-2.5 text-sm font-medium"
+          style={{ ...rowStyle, color: COLORS.wine }}
+        >
+          Гарах
+        </button>
       </div>
     </div>
   );
@@ -1270,14 +1380,16 @@ function SettingsModal({ firebaseConfig, onClose, onDisconnect }) {
 
 // ---------- Main App ----------
 export default function DebtTracker() {
-  const [unlocked, setUnlocked] = useState(false);
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
   const [view, setView] = useState("debts"); // "debts" | "savings"
   const [savingsUnlocked, setSavingsUnlocked] = useState(false);
-  const [firebaseConfig, setFirebaseConfig] = useState(() => getConfig());
+  const [savingsPin, setSavingsPin] = useState(undefined); // undefined = loading, null = not set yet
   const [showSettings, setShowSettings] = useState(false);
   const [entries, setEntries] = useState([]);
-  const [loaded, setLoaded] = useState(false);
+  const [loadedFor, setLoadedFor] = useState(null); // uid whose data is currently in `entries`
   const [saveError, setSaveError] = useState(false);
+  const loaded = !!user && loadedFor === user.uid;
 
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
@@ -1285,29 +1397,44 @@ export default function DebtTracker() {
   const [selectedDay, setSelectedDay] = useState(null);
   const [modalState, setModalState] = useState(null); // { initial, defaultDate } | null
 
-  // load
+  // auth state
   useEffect(() => {
-    if (!firebaseConfig) return;
+    return watchUser((u) => {
+      setUser(u);
+      setAuthReady(true);
+    });
+  }, []);
+
+  const uid = user ? user.uid : null;
+
+  // load this user's entries (and reset everything when the account changes)
+  useEffect(() => {
+    setView("debts");
+    setSavingsUnlocked(false);
+    setSavingsPin(undefined);
+    setShowSettings(false);
+    setEntries([]);
+    setLoadedFor(null);
+    if (!uid) return;
     let cancelled = false;
-    setLoaded(false);
     (async () => {
       try {
-        const res = await storage.get("debt-entries");
+        const res = await storage.getOrMigrate("debt-entries");
         if (!cancelled && res && res.value) {
           setEntries(JSON.parse(res.value));
         }
       } catch (e) {
-        // no saved data yet for a fresh project
+        // no saved data yet for this account
       } finally {
-        if (!cancelled) setLoaded(true);
+        if (!cancelled) setLoadedFor(uid);
       }
     })();
     return () => { cancelled = true; };
-  }, [firebaseConfig]);
+  }, [uid]);
 
-  // save
+  // save (only once this account's data has been loaded, so we never write another user's entries)
   useEffect(() => {
-    if (!loaded || !firebaseConfig) return;
+    if (!uid || loadedFor !== uid) return;
     (async () => {
       try {
         await storage.set("debt-entries", JSON.stringify(entries));
@@ -1316,7 +1443,51 @@ export default function DebtTracker() {
         setSaveError(true);
       }
     })();
-  }, [entries, loaded, firebaseConfig]);
+  }, [entries, loadedFor, uid]);
+
+  // savings code is per account; load it when the savings page is opened
+  useEffect(() => {
+    if (view !== "savings" || !uid) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await storage.get("savings-pin");
+        if (!cancelled) setSavingsPin(res.value);
+      } catch (e) {
+        if (!cancelled) setSavingsPin(e && e.code === "kv/not-found" ? null : undefined);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [view, uid]);
+
+  async function createSavingsPin(code) {
+    try {
+      await storage.set("savings-pin", code);
+      setSavingsPin(code);
+      setSavingsUnlocked(true);
+    } catch (e) {
+      setSaveError(true);
+    }
+  }
+
+  async function resetSavingsPin() {
+    try {
+      await storage.delete("savings-pin");
+      setSavingsPin(undefined);
+      setSavingsUnlocked(false);
+    } catch (e) {
+      setSaveError(true);
+    }
+  }
+
+  async function handleResendVerification() {
+    await resendVerification();
+  }
+
+  async function handleRefreshUser() {
+    const fresh = await refreshUser();
+    if (fresh) setUser(fresh);
+  }
 
   const occurrencesThisViewMonth = useMemo(
     () => getOccurrencesForMonth(entries, viewYear, viewMonth),
@@ -1410,15 +1581,34 @@ export default function DebtTracker() {
     });
   }, [entries]);
 
-  if (!unlocked) {
-    return <PinLock onUnlock={() => setUnlocked(true)} />;
-  }
+  const loadingScreen = (
+    <div
+      className="min-h-screen flex items-center justify-center"
+      style={{ background: COLORS.paper, color: COLORS.inkSoft, fontFamily: "'Inter', sans-serif" }}
+    >
+      Уншиж байна...
+    </div>
+  );
+
+  if (!authReady) return loadingScreen;
+
+  if (!user) return <AuthScreen />;
 
   if (view === "savings") {
     if (!savingsUnlocked) {
+      if (savingsPin === undefined) return loadingScreen;
+      if (savingsPin === null) {
+        return (
+          <PinLock
+            title="Хадгаламж"
+            subtitle="Хадгаламжид зориулсан 4 оронтой код үүсгэнэ үү"
+            onCreate={createSavingsPin}
+          />
+        );
+      }
       return (
         <PinLock
-          pin={SAVINGS_PIN}
+          pin={savingsPin}
           title="Хадгаламж"
           subtitle="Хадгаламжийн кодоо оруулна уу"
           onUnlock={() => setSavingsUnlocked(true)}
@@ -1426,10 +1616,6 @@ export default function DebtTracker() {
       );
     }
     return <SavingsSection onBack={() => setView("debts")} />;
-  }
-
-  if (!firebaseConfig) {
-    return <FirebaseSetup onConfigured={(cfg) => setFirebaseConfig(cfg)} />;
   }
 
   if (!loaded) {
@@ -1467,7 +1653,7 @@ export default function DebtTracker() {
               className="text-2xl md:text-3xl font-semibold"
               style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
             >
-              Энхжингийн зээл, төлбөрийн хуанли
+              Зээл, төлбөрийн хуанли
             </h1>
           </div>
           <div className="flex items-center gap-2 mt-1 shrink-0">
@@ -1489,6 +1675,17 @@ export default function DebtTracker() {
             </button>
           </div>
         </header>
+
+        {!user.emailVerified && (
+          <div
+            className="rounded-xl px-3 py-2 mb-4 text-xs flex flex-wrap items-center gap-x-3 gap-y-1"
+            style={{ background: COLORS.ochreSoft, color: COLORS.ochre }}
+          >
+            <span>Имэйлээ баталгаажуулна уу — ирсэн имэйл доторх холбоос дээр дарна.</span>
+            <button onClick={handleResendVerification} className="underline">Дахин илгээх</button>
+            <button onClick={handleRefreshUser} className="underline">Баталгаажууллаа</button>
+          </div>
+        )}
 
         <div className="flex items-center justify-between mb-3">
           <h2
@@ -1823,14 +2020,13 @@ export default function DebtTracker() {
 
       {showSettings && (
         <SettingsModal
-          firebaseConfig={firebaseConfig}
+          user={user}
           onClose={() => setShowSettings(false)}
-          onDisconnect={() => {
-            clearConfig();
-            setFirebaseConfig(null);
-            setEntries([]);
-            setLoaded(false);
+          onResendVerification={handleResendVerification}
+          onResetSavingsPin={resetSavingsPin}
+          onSignOut={() => {
             setShowSettings(false);
+            signOutUser();
           }}
         />
       )}

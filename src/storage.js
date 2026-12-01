@@ -1,128 +1,59 @@
-// Firebase Firestore REST API-backed key-value storage.
-// Keeps the same get/set/delete/list async shape — only the backing store changed.
+// Per-user key-value storage on Firestore (official SDK).
+// Each signed-in user's data lives at users/{uid}/kv/{key} and is only
+// readable/writable by that user (see firestore.rules).
 //
-// Firestore security rules (Firebase console → Firestore → Rules):
-//   rules_version = '2';
-//   service cloud.firestore {
-//     match /databases/{database}/documents {
-//       match /debt_tracker/{document=**} {
-//         allow read, write: if true;
-//       }
-//     }
-//   }
-//
-// Config needed: projectId, apiKey
-// Data lives in collection "debt_tracker", one document per key.
+// getOrMigrate() also checks the old shared collection `debt_tracker/{key}`
+// so the original owner can pull their existing data into their own account.
+// The rules only allow that read for the verified owner email, so for every
+// other user it silently falls through to "not found".
+import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import { auth, db } from "./firebase.js";
 
-const CONFIG_KEY = "__firebase_config__";
-const COLLECTION = "debt_tracker";
-
-export function getConfig() {
-  try {
-    return JSON.parse(localStorage.getItem(CONFIG_KEY) || "null");
-  } catch (e) {
-    return null;
-  }
+function userDoc(key) {
+  const u = auth.currentUser;
+  if (!u) throw new Error("Нэвтрээгүй байна");
+  return doc(db, "users", u.uid, "kv", key);
 }
 
-export function setConfig(config) {
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
-}
-
-export function clearConfig() {
-  localStorage.removeItem(CONFIG_KEY);
-}
-
-function docUrl(config, key) {
-  const docId = encodeURIComponent(key);
-  return `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/${COLLECTION}/${docId}?key=${config.apiKey}`;
-}
-
-function colUrl(config) {
-  return `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/${COLLECTION}?key=${config.apiKey}`;
-}
-
-async function checkResponse(res) {
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const b = await res.json();
-      if (b.error?.message) msg = b.error.message;
-    } catch (e) {}
-    throw new Error(msg);
-  }
-  return res.json();
-}
-
-export async function testConnection(config) {
-  const res = await fetch(colUrl(config) + "&pageSize=1", {
-    headers: { "Content-Type": "application/json" },
-  });
-  await checkResponse(res.clone ? res.clone() : res);
-  return true;
+function notFound(key) {
+  const err = new Error(`Key not found: ${key}`);
+  err.code = "kv/not-found";
+  return err;
 }
 
 export const storage = {
   async get(key) {
-    const config = getConfig();
-    if (!config) throw new Error("Firebase тохиргоо хийгдээгүй байна");
-    let res;
-    try {
-      res = await fetch(docUrl(config, key));
-    } catch (e) {
-      throw new Error("Сүлжээний алдаа: " + e.message);
-    }
-    if (res.status === 404) throw new Error(`Key not found: ${key}`);
-    const data = await checkResponse(res);
-    const value = data?.fields?.value?.stringValue;
-    if (value === undefined) throw new Error(`Key not found: ${key}`);
-    return { key, value };
+    const snap = await getDoc(userDoc(key));
+    if (!snap.exists() || typeof snap.data().value !== "string") throw notFound(key);
+    return { key, value: snap.data().value };
   },
 
   async set(key, value) {
-    const config = getConfig();
-    if (!config) throw new Error("Firebase тохиргоо хийгдээгүй байна");
-    const url = docUrl(config, key) + "&updateMask.fieldPaths=value";
-    let res;
-    try {
-      res = await fetch(url.replace("?key=", `?key=`), {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fields: { value: { stringValue: value } } }),
-      });
-    } catch (e) {
-      throw new Error("Сүлжээний алдаа: " + e.message);
-    }
-    // Build a clean PATCH url (updateMask needs to be separate query param)
-    const patchUrl = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/${COLLECTION}/${encodeURIComponent(key)}?updateMask.fieldPaths=value&key=${config.apiKey}`;
-    res = await fetch(patchUrl, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fields: { value: { stringValue: value } } }),
-    });
-    await checkResponse(res);
+    await setDoc(userDoc(key), { value, updatedAt: Date.now() });
     return { key, value };
   },
 
   async delete(key) {
-    const config = getConfig();
-    if (!config) throw new Error("Firebase тохиргоо хийгдээгүй байна");
-    const res = await fetch(docUrl(config, key), { method: "DELETE" });
-    if (!res.ok && res.status !== 404) await checkResponse(res);
+    await deleteDoc(userDoc(key));
     return { key, deleted: true };
   },
 
-  async list(prefix) {
-    const config = getConfig();
-    if (!config) throw new Error("Firebase тохиргоо хийгдээгүй байна");
-    const res = await fetch(colUrl(config), {
-      headers: { "Content-Type": "application/json" },
-    });
-    const data = await checkResponse(res);
-    const docs = data.documents || [];
-    const keys = docs
-      .map((d) => d.name.split("/").pop())
-      .filter((k) => !prefix || k.startsWith(prefix));
-    return { keys };
+  async getOrMigrate(key) {
+    try {
+      return await storage.get(key);
+    } catch (e) {
+      if (e.code !== "kv/not-found") throw e;
+    }
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      try {
+        const legacy = await getDoc(doc(db, "debt_tracker", key));
+        if (legacy.exists() && typeof legacy.data().value === "string") {
+          return { key, value: legacy.data().value };
+        }
+      } catch (e) {
+        // permission-denied for everyone except the original owner: expected
+      }
+    }
+    throw notFound(key);
   },
 };
