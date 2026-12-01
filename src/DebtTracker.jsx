@@ -20,7 +20,7 @@ import {
   PiggyBank,
   ArrowLeft,
 } from "lucide-react";
-import { storage } from "./storage.js";
+import { storage, touchProfile, listProfiles, ADMIN_EMAIL } from "./storage.js";
 import {
   watchUser,
   signIn,
@@ -1285,7 +1285,53 @@ function SavingsSection({ onBack }) {
 }
 
 // ---------- Settings modal ----------
-function SettingsModal({ user, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
+function AdminPanel({ onBack }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    listProfiles()
+      .then((r) => setRows(r.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))))
+      .catch(() => setErr("Уншиж чадсангүй. Firestore rules-д profiles хэсгийг Publish хийсэн эсэхээ шалгаарай."));
+  }, []);
+  const now = Date.now();
+  const day = 86400000;
+  const count = (ms) => (rows || []).filter((r) => now - (r.lastSeen || 0) < ms).length;
+  const fmt = (t) => (t ? new Date(t).toLocaleString("mn-MN", { dateStyle: "short", timeStyle: "short" }) : "—");
+  const card = { background: COLORS.paper, border: `1px solid ${COLORS.line}` };
+  return (
+    <div className="min-h-screen p-4 max-w-2xl mx-auto" style={{ background: COLORS.cream, color: COLORS.ink }}>
+      <button onClick={onBack} className="text-sm mb-4" style={{ color: COLORS.inkSoft }}>← Буцах</button>
+      <h1 className="text-xl font-semibold mb-4">Админ — хэрэглэгчид</h1>
+      {err && <p className="text-sm" style={{ color: COLORS.wine }}>{err}</p>}
+      {!rows && !err && <p className="text-sm">Ачаалж байна...</p>}
+      {rows && (
+        <>
+          <div className="grid grid-cols-3 gap-2 mb-4">
+            {[["Нийт", rows.length], ["Сүүлийн 7 хоног", count(7 * day)], ["Сүүлийн 24 цаг", count(day)]].map(([l, v]) => (
+              <div key={l} className="rounded-xl p-3 text-center" style={card}>
+                <div className="text-2xl font-semibold">{v}</div>
+                <div className="text-xs" style={{ color: COLORS.inkSoft }}>{l}</div>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-xl overflow-hidden" style={card}>
+            {rows.map((r) => (
+              <div key={r.uid} className="flex justify-between gap-2 px-3 py-2 text-sm" style={{ borderBottom: `1px solid ${COLORS.line}` }}>
+                <span className="truncate">{r.email}</span>
+                <span className="text-xs shrink-0" style={{ color: COLORS.inkSoft }}>{fmt(r.lastSeen)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>
+            Хэрэглэгч шинэ хувилбараар нэг удаа нэвтэрсний дараа жагсаалтад орно.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SettingsModal({ user, isAdmin, onOpenAdmin, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
   const [confirmingPin, setConfirmingPin] = useState(false);
   const [confirmingMigrate, setConfirmingMigrate] = useState(false);
   const [migrating, setMigrating] = useState(false);
@@ -1353,6 +1399,16 @@ function SettingsModal({ user, entryCount, onClose, onSignOut, onResetSavingsPin
           </p>
         )}
         <div className="mb-4" />
+
+        {isAdmin && (
+          <button
+            onClick={onOpenAdmin}
+            className="w-full rounded-lg py-2.5 text-sm mb-2"
+            style={{ ...rowStyle, color: COLORS.ink }}
+          >
+            Админ — хэрэглэгчид
+          </button>
+        )}
 
         {!confirmingMigrate ? (
           <button
@@ -1466,6 +1522,11 @@ export default function DebtTracker() {
   }, []);
 
   const uid = user ? user.uid : null;
+  const isAdmin = !!user && user.emailVerified && user.email === ADMIN_EMAIL;
+
+  useEffect(() => {
+    if (uid) touchProfile().catch(() => {});
+  }, [uid]);
 
   // load this user's entries (and reset everything when the account changes)
   useEffect(() => {
@@ -1673,6 +1734,10 @@ export default function DebtTracker() {
   if (!authReady) return loadingScreen;
 
   if (!user) return <AuthScreen />;
+
+  if (view === "admin" && isAdmin) {
+    return <AdminPanel onBack={() => setView("debts")} />;
+  }
 
   if (view === "savings") {
     if (!savingsUnlocked) {
@@ -2101,6 +2166,8 @@ export default function DebtTracker() {
       {showSettings && (
         <SettingsModal
           user={user}
+          isAdmin={isAdmin}
+          onOpenAdmin={() => { setShowSettings(false); setView("admin"); }}
           onClose={() => setShowSettings(false)}
           entryCount={entries.length}
           onMigrateLegacy={handleMigrateLegacy}

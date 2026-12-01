@@ -6,7 +6,7 @@
 // so the original owner can pull their existing data into their own account.
 // The rules only allow that read for the verified owner email, so for every
 // other user it silently falls through to "not found".
-import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
 import { auth, db } from "./firebase.js";
 
 function userDoc(key) {
@@ -19,6 +19,22 @@ function notFound(key) {
   const err = new Error(`Key not found: ${key}`);
   err.code = "kv/not-found";
   return err;
+}
+
+export const ADMIN_EMAIL = "enkhjin08@gmail.com";
+
+// Records that this user exists (email + last visit) so the admin page can count users.
+// Contains no financial data.
+export async function touchProfile() {
+  const u = auth.currentUser;
+  if (!u) return;
+  const created = u.metadata && u.metadata.creationTime ? Date.parse(u.metadata.creationTime) : Date.now();
+  await setDoc(doc(db, "profiles", u.uid), { email: u.email || "", createdAt: created, lastSeen: Date.now() }, { merge: true });
+}
+
+export async function listProfiles() {
+  const snap = await getDocs(collection(db, "profiles"));
+  return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
 }
 
 export const storage = {
