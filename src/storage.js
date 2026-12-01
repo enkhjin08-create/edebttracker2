@@ -56,4 +56,19 @@ export const storage = {
     }
     throw notFound(key);
   },
+
+  // Reads the old shared documents (pre-accounts). Rules only allow the verified owner email.
+  async readLegacy(keys) {
+    const found = {};
+    let denied = false;
+    for (const key of keys) {
+      try {
+        const snap = await getDoc(doc(db, "debt_tracker", key));
+        if (snap.exists() && typeof snap.data().value === "string") found[key] = snap.data().value;
+      } catch (e) {
+        if (e && e.code === "permission-denied") denied = true;
+      }
+    }
+    return { found, denied };
+  },
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Plus,
   X,
@@ -946,7 +946,9 @@ function fmtSavings(n) {
 }
 
 function SavingsSection({ onBack }) {
-  const [data, setData] = useState({ goal: 0, start: 0, entries: [] });
+  const defaultDataRef = useRef(null);
+  if (defaultDataRef.current === null) defaultDataRef.current = { goal: 0, start: 0, entries: [] };
+  const [data, setData] = useState(defaultDataRef.current);
   const [loaded, setLoaded] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [amount, setAmount] = useState("");
@@ -974,7 +976,8 @@ function SavingsSection({ onBack }) {
   }, []);
 
   useEffect(() => {
-    if (!loaded) return;
+    // never save the untouched default: it would hide the user's real/legacy data
+    if (!loaded || data === defaultDataRef.current) return;
     (async () => {
       try {
         await storage.set("savings-data", JSON.stringify(data));
@@ -1282,8 +1285,11 @@ function SavingsSection({ onBack }) {
 }
 
 // ---------- Settings modal ----------
-function SettingsModal({ user, onClose, onSignOut, onResetSavingsPin, onResendVerification }) {
+function SettingsModal({ user, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
   const [confirmingPin, setConfirmingPin] = useState(false);
+  const [confirmingMigrate, setConfirmingMigrate] = useState(false);
+  const [migrating, setMigrating] = useState(false);
+  const [migrateMsg, setMigrateMsg] = useState("");
   const [sent, setSent] = useState(false);
 
   async function handleResend() {
@@ -1292,6 +1298,23 @@ function SettingsModal({ user, onClose, onSignOut, onResetSavingsPin, onResendVe
       setSent(true);
     } catch (e) {
       setSent(false);
+    }
+  }
+
+  async function runMigrate() {
+    setMigrating(true);
+    setMigrateMsg("");
+    setConfirmingMigrate(false);
+    try {
+      const r = await onMigrateLegacy();
+      if (r.status === "ok") setMigrateMsg(`Шилжүүлж дууслаа (${r.count} бичлэг).`);
+      else if (r.status === "denied")
+        setMigrateMsg("Хуучин өгөгдлийг унших эрхгүй байна. Имэйлээ баталгаажуулсан эсэх, Firestore дүрмээ Publish хийсэн эсэхээ шалгаарай.");
+      else setMigrateMsg("Хуучин өгөгдөл олдсонгүй.");
+    } catch (e) {
+      setMigrateMsg("Шилжүүлэхэд алдаа гарлаа. Дахин оролдоорой.");
+    } finally {
+      setMigrating(false);
     }
   }
 
@@ -1330,6 +1353,42 @@ function SettingsModal({ user, onClose, onSignOut, onResetSavingsPin, onResendVe
           </p>
         )}
         <div className="mb-4" />
+
+        {!confirmingMigrate ? (
+          <button
+            onClick={() => (entryCount > 0 ? setConfirmingMigrate(true) : runMigrate())}
+            disabled={migrating}
+            className="w-full rounded-lg py-2.5 text-sm mb-2"
+            style={{ ...rowStyle, color: COLORS.ink, opacity: migrating ? 0.6 : 1 }}
+          >
+            {migrating ? "Шилжүүлж байна..." : "Хуучин өгөгдлөө шилжүүлэх"}
+          </button>
+        ) : (
+          <div className="mb-2 space-y-2">
+            <p className="text-xs" style={{ color: COLORS.wine }}>
+              Одоогийн {entryCount} бичлэг хуучин өгөгдлөөр солигдоно. Үргэлжлүүлэх үү?
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setConfirmingMigrate(false)}
+                className="flex-1 rounded-lg py-2 text-sm"
+                style={{ ...rowStyle, color: COLORS.ink }}
+              >
+                Болих
+              </button>
+              <button
+                onClick={runMigrate}
+                className="flex-1 rounded-lg py-2 text-sm font-medium"
+                style={{ background: COLORS.ink, color: COLORS.cream }}
+              >
+                Тийм
+              </button>
+            </div>
+          </div>
+        )}
+        {migrateMsg && (
+          <p className="text-xs mb-2" style={{ color: COLORS.inkSoft }}>{migrateMsg}</p>
+        )}
 
         {!confirmingPin ? (
           <button
@@ -1389,6 +1448,7 @@ export default function DebtTracker() {
   const [entries, setEntries] = useState([]);
   const [loadedFor, setLoadedFor] = useState(null); // uid whose data is currently in `entries`
   const [saveError, setSaveError] = useState(false);
+  const emptyEntriesRef = useRef([]);
   const loaded = !!user && loadedFor === user.uid;
 
   const today = new Date();
@@ -1413,7 +1473,9 @@ export default function DebtTracker() {
     setSavingsUnlocked(false);
     setSavingsPin(undefined);
     setShowSettings(false);
-    setEntries([]);
+    const fresh = [];
+    emptyEntriesRef.current = fresh;
+    setEntries(fresh);
     setLoadedFor(null);
     if (!uid) return;
     let cancelled = false;
@@ -1435,6 +1497,8 @@ export default function DebtTracker() {
   // save (only once this account's data has been loaded, so we never write another user's entries)
   useEffect(() => {
     if (!uid || loadedFor !== uid) return;
+    // never save the untouched empty list: it would hide the user's real/legacy data
+    if (entries === emptyEntriesRef.current) return;
     (async () => {
       try {
         await storage.set("debt-entries", JSON.stringify(entries));
@@ -1478,6 +1542,21 @@ export default function DebtTracker() {
     } catch (e) {
       setSaveError(true);
     }
+  }
+
+  // Copies the old shared data (pre-accounts) into this account. Only the verified owner email can read it.
+  async function handleMigrateLegacy() {
+    const { found, denied } = await storage.readLegacy(["debt-entries", "savings-data"]);
+    if (found["debt-entries"]) {
+      setEntries(JSON.parse(found["debt-entries"]));
+    }
+    if (found["savings-data"]) {
+      await storage.set("savings-data", found["savings-data"]);
+    }
+    if (found["debt-entries"] || found["savings-data"]) {
+      return { status: "ok", count: found["debt-entries"] ? JSON.parse(found["debt-entries"]).length : 0 };
+    }
+    return { status: denied ? "denied" : "none" };
   }
 
   async function handleResendVerification() {
@@ -2022,6 +2101,8 @@ export default function DebtTracker() {
         <SettingsModal
           user={user}
           onClose={() => setShowSettings(false)}
+          entryCount={entries.length}
+          onMigrateLegacy={handleMigrateLegacy}
           onResendVerification={handleResendVerification}
           onResetSavingsPin={resetSavingsPin}
           onSignOut={() => {
