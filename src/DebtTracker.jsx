@@ -1309,7 +1309,7 @@ function SettingsModal({ user, entryCount, onClose, onSignOut, onResetSavingsPin
       const r = await onMigrateLegacy();
       if (r.status === "ok") setMigrateMsg(`Шилжүүлж дууслаа (${r.count} бичлэг).`);
       else if (r.status === "denied")
-        setMigrateMsg("Хуучин өгөгдлийг унших эрхгүй байна. Имэйлээ баталгаажуулсан эсэх, Firestore дүрмээ Publish хийсэн эсэхээ шалгаарай.");
+        setMigrateMsg(`Хуучин өгөгдлийг унших эрхгүй байна. Нэвтэрсэн имэйл: ${user.email} — энэ нь enkhjin08@gmail.com байх ёстой. Мөн Firestore rules-ээ Publish хийсэн эсэхээ шалгаарай.`);
       else setMigrateMsg("Хуучин өгөгдөл олдсонгүй.");
     } catch (e) {
       setMigrateMsg("Шилжүүлэхэд алдаа гарлаа. Дахин оролдоорой.");
@@ -1546,6 +1546,7 @@ export default function DebtTracker() {
 
   // Copies the old shared data (pre-accounts) into this account. Only the verified owner email can read it.
   async function handleMigrateLegacy() {
+    try { await refreshUser(); } catch (e) {}
     const { found, denied } = await storage.readLegacy(["debt-entries", "savings-data"]);
     if (found["debt-entries"]) {
       setEntries(JSON.parse(found["debt-entries"]));
