@@ -62,7 +62,7 @@ function monthKeyOf(year, month) {
 
 function fmtAmount(n) {
   const num = Number(n) || 0;
-  return num.toLocaleString("mn-MN") + "₮";
+  return num.toLocaleString("mn-MN", { maximumFractionDigits: 2 }) + "₮";
 }
 
 function genId() {
@@ -503,7 +503,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
             </label>
             <input
               value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))}
+              onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
               inputMode="numeric"
               placeholder="0"
               className="w-full rounded-lg px-3 py-2 text-sm outline-none"
@@ -1073,46 +1073,49 @@ function fmtSavings(n) {
 }
 
 // ---------- Loans ----------
-// Repayment totals for a loan, derived from the linked payment entry (the one you tick off in the calendar).
+// Loan figures, modelled on a bank's loan screen:
+//  - principalPaid / principalLeft come from the "paid principal" you copy from the bank (prePaid)
+//  - upcoming = installments still to pay (this month onward, not ticked yet) x installment amount
 function loanRepayment(loan, entry) {
   const principal = Number(loan.principal) || 0;
-  const pre = Number(loan.prePaid) || 0;
-  if (!entry) return { total: null, paid: pre, remaining: Math.max(0, principal - pre), linked: false };
+  const principalPaid = Math.min(principal, Number(loan.prePaid) || 0);
+  const principalLeft = Math.max(0, principal - principalPaid);
+  const out = { principalPaid, principalLeft, upcomingCount: null, upcomingTotal: null, linked: !!entry };
+  if (!entry) return out;
   const amt = Number(entry.amount) || 0;
   const sched = getScheduleType(entry);
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const isoStart = formatDateInput(monthStart);
   let count = null;
-  let paidCount = 0;
   if (sched === "custom") {
-    count = (entry.customDates || []).length;
-    paidCount = (entry.paidDates || []).length;
-  } else if (sched === "monthly") {
-    paidCount = (entry.paidMonths || []).length;
-    if (entry.endDate && loan.date) {
-      const start = new Date(loan.date + "T00:00:00");
-      const end = new Date(entry.endDate + "T00:00:00");
-      count = 0;
-      for (let y = start.getFullYear(), m = start.getMonth(); y < end.getFullYear() || (y === end.getFullYear() && m <= end.getMonth()); ) {
-        const dt = new Date(y, m, Math.min(entry.dueDay, daysInMonth(y, m)));
-        if (dt >= start && dt <= end) count++;
-        m++;
-        if (m > 11) { m = 0; y++; }
-      }
+    const paid = new Set(entry.paidDates || []);
+    count = (entry.customDates || []).filter((d) => d >= isoStart && !paid.has(d)).length;
+  } else if (sched === "monthly" && entry.endDate) {
+    const end = new Date(entry.endDate + "T00:00:00");
+    const paid = new Set(entry.paidMonths || []);
+    count = 0;
+    for (let y = monthStart.getFullYear(), m = monthStart.getMonth(); y < end.getFullYear() || (y === end.getFullYear() && m <= end.getMonth()); ) {
+      const dt = new Date(y, m, Math.min(entry.dueDay, daysInMonth(y, m)));
+      if (dt <= end && !paid.has(monthKeyOf(y, m))) count++;
+      m++;
+      if (m > 11) { m = 0; y++; }
     }
-  } else if (sched === "weekly") {
-    paidCount = (entry.paidDates || []).length;
-    if (entry.endDate && loan.date) {
-      const start = new Date(loan.date + "T00:00:00");
-      const end = new Date(entry.endDate + "T00:00:00");
-      count = 0;
-      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) if (d.getDay() === (entry.weekday ?? 0)) count++;
+  } else if (sched === "weekly" && entry.endDate) {
+    const end = new Date(entry.endDate + "T00:00:00");
+    const paid = new Set(entry.paidDates || []);
+    count = 0;
+    for (let d = new Date(monthStart); d <= end; d.setDate(d.getDate() + 1)) {
+      if (d.getDay() === (entry.weekday ?? 0) && !paid.has(formatDateInput(d))) count++;
     }
-  } else {
-    count = 1;
-    paidCount = entry.isPaid ? 1 : 0;
+  } else if (sched === "once") {
+    count = entry.isPaid ? 0 : 1;
   }
-  const paid = paidCount * amt + pre;
-  const total = count === null ? null : count * amt;
-  return { total, paid, remaining: Math.max(0, (total === null ? principal : total) - paid), linked: true };
+  if (count !== null) {
+    out.upcomingCount = count;
+    out.upcomingTotal = count * amt;
+  }
+  return out;
 }
 
 function LoansSection({ entries, onBack }) {
@@ -1215,8 +1218,8 @@ function LoansSection({ entries, onBack }) {
         <div className="grid grid-cols-3 gap-2 my-3">
           {[
             ["Авсан нийт", sum(loans.map((l) => l.principal))],
-            ["Төлсөн", sum(totals.map((t) => t.paid))],
-            ["Үлдсэн", sum(totals.map((t) => t.remaining))],
+            ["Төлсөн үндсэн", sum(totals.map((t) => t.principalPaid))],
+            ["Үлдэгдэл зээл", sum(totals.map((t) => t.principalLeft))],
           ].map(([l, v]) => (
             <div key={l} className="rounded-xl p-3 text-center" style={card}>
               <div className="text-sm font-semibold" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{fmtAmount(v)}</div>
@@ -1237,8 +1240,7 @@ function LoansSection({ entries, onBack }) {
           const t = totals[i];
           const entry = entries.find((e) => e.id === l.entryId);
           const spent = sum((l.expenses || []).map((x) => x.amount));
-          const base = t.total === null ? l.principal : t.total;
-          const pct = base > 0 ? Math.min(100, Math.round((t.paid / base) * 100)) : 0;
+          const pct = l.principal > 0 ? Math.min(100, Math.round((t.principalPaid / l.principal) * 100)) : 0;
           return (
             <div key={l.id} className="rounded-2xl p-4" style={card}>
               <div className="flex items-start justify-between gap-2">
@@ -1261,12 +1263,17 @@ function LoansSection({ entries, onBack }) {
               </div>
 
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm mt-3" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
-                <span style={{ color: COLORS.inkSoft }}>Авсан</span><span className="text-right">{fmtAmount(l.principal)}</span>
-                {t.total !== null && t.total > l.principal && (<><span style={{ color: COLORS.inkSoft }}>Хүүд төлөх</span><span className="text-right">{fmtAmount(t.total - l.principal)}</span></>)}
-                {t.total !== null && (<><span style={{ color: COLORS.inkSoft }}>Нийт төлөх</span><span className="text-right">{fmtAmount(t.total)}</span></>)}
-                {l.prePaid > 0 && (<><span style={{ color: COLORS.inkSoft }}>Өмнө төлсөн</span><span className="text-right">{fmtAmount(l.prePaid)}</span></>)}
-                <span style={{ color: COLORS.inkSoft }}>Төлсөн нийт</span><span className="text-right">{fmtAmount(t.paid)}</span>
-                <span className="font-semibold">Үлдсэн</span><span className="text-right font-semibold">{fmtAmount(t.remaining)}</span>
+                <span style={{ color: COLORS.inkSoft }}>Зээлийн дүн</span><span className="text-right">{fmtAmount(l.principal)}</span>
+                <span style={{ color: COLORS.inkSoft }}>Төлсөн дүн</span><span className="text-right">{fmtAmount(t.principalPaid)}</span>
+                <span className="font-semibold">Үлдэгдэл зээл</span><span className="text-right font-semibold">{fmtAmount(t.principalLeft)}</span>
+                {t.upcomingCount !== null && (
+                  <>
+                    <span style={{ color: COLORS.inkSoft }}>Үлдсэн төлөлт</span>
+                    <span className="text-right">{t.upcomingCount} × {fmtAmount(entry.amount)}</span>
+                    <span style={{ color: COLORS.inkSoft }}>Төлөх нийт</span>
+                    <span className="text-right">{fmtAmount(t.upcomingTotal)}</span>
+                  </>
+                )}
               </div>
               <div className="h-2 rounded-full mt-2 overflow-hidden" style={{ background: COLORS.line }}>
                 <div style={{ width: `${pct}%`, height: "100%", background: COLORS.forest }} />
@@ -1275,7 +1282,7 @@ function LoansSection({ entries, onBack }) {
                 {entry
                   ? `Төлөлт: ${entry.name} (${fmtAmount(entry.amount)}${scheduleLabel(entry) ? " · " + scheduleLabel(entry) : ""})`
                   : "Төлөлт холбоогүй — засаад хуанлийн төлбөрөө сонгоно уу."}
-                {entry && t.total === null && " · Дуусах өдөргүй тул үлдэгдлийг авсан дүнгээс тооцов."}
+                {entry && t.upcomingCount === null && " · Дуусах өдөргүй тул үлдсэн төлөлтийн тоог тооцож чадсангүй."}
               </p>
 
               <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${COLORS.line}` }}>
@@ -1323,7 +1330,7 @@ function LoansSection({ entries, onBack }) {
             <div className="flex gap-2">
               <div className="flex-1">
                 <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан дүн (₮)</label>
-                <input value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+                <input value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="numeric" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
               </div>
               <div className="flex-1">
                 <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан огноо</label>
@@ -1341,10 +1348,10 @@ function LoansSection({ entries, onBack }) {
               </div>
             </div>
             <div>
-              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Өмнө нь төлсөн дүн (₮, заавал биш)</label>
-              <input value={form.prePaid} onChange={(e) => setForm({ ...form, prePaid: e.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Төлсөн дүн — банкны "Төлсөн дүн" (₮, заавал биш)</label>
+              <input value={form.prePaid} onChange={(e) => setForm({ ...form, prePaid: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="numeric" placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
               <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
-                Энэ app-д бүртгэхээс өмнө төлсөн, хуанли дээр ✓ тэмдэглээгүй төлөлтүүдийн нийлбэр.
+                Банкны зээлийн цонхон дээрх "Төлсөн дүн"-г хуулна (хүү оролцоогүй, зөвхөн зээлийн үндсэн төлөгдсөн хэсэг). Үлдэгдэл зээл = зээлийн дүн − төлсөн дүн. Банк шинэчлэгдэх үед энийг засна.
               </p>
             </div>
             <div>
