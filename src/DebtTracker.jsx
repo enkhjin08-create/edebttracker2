@@ -1183,6 +1183,24 @@ function estimatePastPayments(startStr, entry, toEnd = false) {
   return { count, total: count * amt, amt };
 }
 
+// End date of a loan = start date + term in months (empty when no term given).
+function loanEndDate(dateStr, months) {
+  const n = Number(months);
+  if (!dateStr || !n) return "";
+  const d = new Date(dateStr + "T00:00:00");
+  const m = d.getMonth() + n;
+  const y = d.getFullYear() + Math.floor(m / 12);
+  const mm = ((m % 12) + 12) % 12;
+  return formatDateInput(new Date(y, mm, Math.min(d.getDate(), daysInMonth(y, mm))));
+}
+
+// The linked payment entry, with the loan's term used as its end date when it has none of its own.
+function entryWithTerm(loan, entry) {
+  if (!entry) return entry;
+  const end = loanEndDate(loan.date, loan.termMonths);
+  return !entry.endDate && end ? { ...entry, endDate: end } : entry;
+}
+
 function LoansSection({ entries, onBack }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
@@ -1239,6 +1257,7 @@ function LoansSection({ entries, onBack }) {
       entryId: form.entryId || "",
       purpose: form.purpose.trim(),
       prePaid: Number(form.prePaid) || 0,
+      termMonths: Number(form.termMonths) || 0,
       interestRate: form.interestRate === "" || form.interestRate == null ? "" : Number(form.interestRate) || 0,
       interestUnit: form.interestUnit || "month",
       expenses: form.expenses || [],
@@ -1260,7 +1279,7 @@ function LoansSection({ entries, onBack }) {
   }
 
   const sum = (arr) => arr.reduce((s, x) => s + (Number(x) || 0), 0);
-  const totals = loans.map((l) => loanRepayment(l, entries.find((e) => e.id === l.entryId)));
+  const totals = loans.map((l) => loanRepayment(l, entryWithTerm(l, entries.find((e) => e.id === l.entryId))));
 
   return (
     <div className="min-h-screen p-4 max-w-2xl mx-auto" style={{ background: COLORS.paper, color: COLORS.ink }}>
@@ -1269,7 +1288,7 @@ function LoansSection({ entries, onBack }) {
           <ArrowLeft size={16} /> Буцах
         </button>
         <button
-          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", prePaid: "", interestRate: "", interestUnit: "month", expenses: [] })}
+          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", prePaid: "", termMonths: "", interestRate: "", interestUnit: "month", expenses: [] })}
           className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5"
           style={{ background: COLORS.ink, color: COLORS.cream }}
         >
@@ -1303,7 +1322,7 @@ function LoansSection({ entries, onBack }) {
       <div className="space-y-3 mt-3">
         {loans.map((l, i) => {
           const t = totals[i];
-          const entry = entries.find((e) => e.id === l.entryId);
+          const entry = entryWithTerm(l, entries.find((e) => e.id === l.entryId));
           const spent = sum((l.expenses || []).map((x) => x.amount));
           const pct = l.principal > 0 ? Math.min(100, Math.round((t.principalPaid / l.principal) * 100)) : 0;
           return (
@@ -1313,11 +1332,12 @@ function LoansSection({ entries, onBack }) {
                   <p className="font-medium truncate">{l.lender}</p>
                   <p className="text-xs" style={{ color: COLORS.inkSoft }}>
                     {l.date} · {l.purpose || "зориулалт оруулаагүй"}
+                    {l.termMonths ? ` · ${l.termMonths} сар (${loanEndDate(l.date, l.termMonths)} хүртэл)` : ""}
                     {l.interestRate !== "" && l.interestRate != null ? ` · хүү ${l.interestRate}% (${l.interestUnit === "year" ? "жилийн" : "сарын"})` : ""}
                   </p>
                 </div>
                 <div className="flex gap-2 shrink-0" style={{ color: COLORS.inkSoft }}>
-                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal), prePaid: l.prePaid ? String(l.prePaid) : "", interestRate: l.interestRate === "" || l.interestRate == null ? "" : String(l.interestRate), interestUnit: l.interestUnit || "month" })}><Pencil size={14} /></button>
+                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal), prePaid: l.prePaid ? String(l.prePaid) : "", termMonths: l.termMonths ? String(l.termMonths) : "", interestRate: l.interestRate === "" || l.interestRate == null ? "" : String(l.interestRate), interestUnit: l.interestUnit || "month" })}><Pencil size={14} /></button>
                   <button
                     aria-label="Устгах"
                     onClick={() => window.confirm("Энэ зээлийг устгах уу?") && setLoans((p) => p.filter((x) => x.id !== l.id))}
@@ -1428,6 +1448,15 @@ function LoansSection({ entries, onBack }) {
               </p>
             </div>
             <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зээлийн хугацаа (сараар, заавал биш)</label>
+              <input value={form.termMonths} onChange={(e) => setForm({ ...form, termMonths: e.target.value.replace(/[^0-9]/g, "").slice(0, 3) })} inputMode="numeric" placeholder="жишээ: 24" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              {loanEndDate(form.date, form.termMonths) && (
+                <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
+                  Зээл дуусах огноо: {loanEndDate(form.date, form.termMonths)}
+                </p>
+              )}
+            </div>
+            <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зээлийн хүү (%, заавал биш)</label>
               <div className="flex gap-2">
                 <input value={form.interestRate} onChange={(e) => setForm({ ...form, interestRate: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" placeholder="жишээ: 1.8" className="flex-1 rounded-lg px-3 py-2 text-sm outline-none" style={input} />
@@ -1441,7 +1470,7 @@ function LoansSection({ entries, onBack }) {
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Төлсөн дүн — банкны "Төлсөн дүн" (₮, заавал биш)</label>
               <MoneyInput value={form.prePaid} onChange={(v) => setForm({ ...form, prePaid: v })} placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
               {(() => {
-                const est = estimatePastPayments(form.date, entries.find((e) => e.id === form.entryId));
+                const est = estimatePastPayments(form.date, entryWithTerm(form, entries.find((e) => e.id === form.entryId)));
                 if (!est) return null;
                 return (
                   <div className="rounded-lg p-2 mt-1.5 text-xs flex items-center justify-between gap-2" style={{ background: COLORS.cream, border: `1px dashed ${COLORS.line}`, color: COLORS.inkSoft }}>
