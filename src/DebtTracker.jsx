@@ -1331,6 +1331,7 @@ function LoansSection({ entries, onBack }) {
   const [form, setForm] = useState(null); // {id?, lender, principal, date, entryId, purpose}
   const [error, setError] = useState("");
   const [expenseFor, setExpenseFor] = useState(null); // loan id
+  const [showAllTips, setShowAllTips] = useState(false);
   const [exp, setExp] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
 
   useEffect(() => {
@@ -1442,13 +1443,18 @@ function LoansSection({ entries, onBack }) {
           <div className="rounded-2xl p-4 my-3" style={card}>
             <p className="text-sm font-medium mb-2">Зөвлөмж</p>
             <div className="space-y-2.5">
-              {tips.map((tp, i) => (
+              {(showAllTips ? tips : tips.slice(0, 3)).map((tp, i) => (
                 <div key={i} className="pl-3" style={{ borderLeft: `3px solid ${toneColor[tp.tone]}` }}>
                   <p className="text-xs font-medium" style={{ color: toneColor[tp.tone] }}>{tp.title}</p>
                   <p className="text-xs" style={{ color: COLORS.ink }}>{tp.text}</p>
                 </div>
               ))}
             </div>
+            {tips.length > 3 && (
+              <button onClick={() => setShowAllTips((v) => !v)} className="text-xs mt-3 font-medium" style={{ color: COLORS.ink }}>
+                {showAllTips ? "Хураах ▲" : `Дэлгэрэнгүй (+${tips.length - 3}) ▼`}
+              </button>
+            )}
             <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>
               Таны оруулсан мэдээлэлд суурилсан ерөнхий зөвлөмж бөгөөд санхүүгийн албан ёсны зөвлөгөө биш.
             </p>
