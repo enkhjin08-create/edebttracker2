@@ -1231,20 +1231,24 @@ function buildLoanAdvice(loans, entries) {
 
   // 1. Which to pay down first (avalanche: highest rate first)
   const withRate = active.filter((r) => r.rate !== null).sort((a, b) => b.rate - a.rate);
+  const refi = " Хүү өндөр тул хямд хүүтэй банкны зээлээр дарж солих (refinance) боломж байгаа эсэхийг лавла.";
+  const merged = new Set();
   if (withRate.length >= 2 && withRate[0].rate > withRate[1].rate) {
     const top = withRate[0];
     tips.push({
       tone: "forest",
       title: "Эхлээд энийг түрүүлж төл",
-      text: `«${top.l.lender}» — жилийн ${top.rate.toFixed(1)}% хүүтэй, бусдаасаа хамгийн өндөр. Илүү мөнгө гарвал эхлээд үүнд хийвэл хүүгийн зардал хамгийн их хэмнэгдэнэ. Бусдыг заавал төлөх доод төлбөрөөр нь үргэлжлүүл.`,
+      text: `«${top.l.lender}» — жилийн ${top.rate.toFixed(1)}% хүүтэй, бусдаасаа хамгийн өндөр. Илүү мөнгө гарвал эхлээд үүнд хийвэл хүүгийн зардал хамгийн их хэмнэгдэнэ. Бусдыг заавал төлөх доод төлбөрөөр нь үргэлжлүүл.${top.rate >= 24 ? refi : ""}`,
     });
+    if (top.rate >= 24) merged.add(top.l.id);
   } else if (withRate.length === 1 && active.length === 1) {
     const r = withRate[0];
     tips.push({
       tone: "forest",
       title: "Илүү төлвөл хэмнэнэ",
-      text: `«${r.l.lender}» (жилийн ${r.rate.toFixed(1)}%) — илүү мөнгө гарвал үндсэн зээлд нь урьдчилж төлөх тусам хүүгийн зардал буурна.`,
+      text: `«${r.l.lender}» (жилийн ${r.rate.toFixed(1)}%) — илүү мөнгө гарвал үндсэн зээлд нь урьдчилж төлөх тусам хүүгийн зардал буурна.${r.rate >= 24 ? refi : ""}`,
     });
+    if (r.rate >= 24) merged.add(r.l.id);
   }
   if (active.length >= 2 && withRate.length >= 2 && withRate[0].rate === withRate[1].rate) {
     const small = [...active].sort((a, b) => a.t.principalLeft - b.t.principalLeft)[0];
@@ -1256,7 +1260,7 @@ function buildLoanAdvice(loans, entries) {
   }
 
   // 2. Very high rates
-  withRate.filter((r) => r.rate >= 24).forEach((r) => {
+  withRate.filter((r) => r.rate >= 24 && !merged.has(r.l.id)).forEach((r) => {
     tips.push({
       tone: "wine",
       title: "Хүү өндөр байна",
