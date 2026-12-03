@@ -18,6 +18,7 @@ import {
   Settings,
   Copy,
   PiggyBank,
+  Landmark,
   ArrowLeft,
 } from "lucide-react";
 import { storage, touchProfile, listProfiles, ADMIN_EMAIL } from "./storage.js";
@@ -1071,6 +1072,285 @@ function fmtSavings(n) {
   return Math.round(num).toLocaleString("mn-MN") + "₮";
 }
 
+// ---------- Loans ----------
+// Repayment totals for a loan, derived from the linked payment entry (the one you tick off in the calendar).
+function loanRepayment(loan, entry) {
+  const principal = Number(loan.principal) || 0;
+  if (!entry) return { total: null, paid: 0, remaining: principal, linked: false };
+  const amt = Number(entry.amount) || 0;
+  const sched = getScheduleType(entry);
+  let count = null;
+  let paidCount = 0;
+  if (sched === "custom") {
+    count = (entry.customDates || []).length;
+    paidCount = (entry.paidDates || []).length;
+  } else if (sched === "monthly") {
+    paidCount = (entry.paidMonths || []).length;
+    if (entry.endDate && loan.date) {
+      const start = new Date(loan.date + "T00:00:00");
+      const end = new Date(entry.endDate + "T00:00:00");
+      count = 0;
+      for (let y = start.getFullYear(), m = start.getMonth(); y < end.getFullYear() || (y === end.getFullYear() && m <= end.getMonth()); ) {
+        const dt = new Date(y, m, Math.min(entry.dueDay, daysInMonth(y, m)));
+        if (dt >= start && dt <= end) count++;
+        m++;
+        if (m > 11) { m = 0; y++; }
+      }
+    }
+  } else if (sched === "weekly") {
+    paidCount = (entry.paidDates || []).length;
+    if (entry.endDate && loan.date) {
+      const start = new Date(loan.date + "T00:00:00");
+      const end = new Date(entry.endDate + "T00:00:00");
+      count = 0;
+      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) if (d.getDay() === (entry.weekday ?? 0)) count++;
+    }
+  } else {
+    count = 1;
+    paidCount = entry.isPaid ? 1 : 0;
+  }
+  const paid = paidCount * amt;
+  const total = count === null ? null : count * amt;
+  return { total, paid, remaining: Math.max(0, (total === null ? principal : total) - paid), linked: true };
+}
+
+function LoansSection({ entries, onBack }) {
+  const emptyRef = useRef(null);
+  if (emptyRef.current === null) emptyRef.current = [];
+  const [loans, setLoans] = useState(emptyRef.current);
+  const [loaded, setLoaded] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [form, setForm] = useState(null); // {id?, lender, principal, date, entryId, purpose}
+  const [error, setError] = useState("");
+  const [expenseFor, setExpenseFor] = useState(null); // loan id
+  const [exp, setExp] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await storage.get("loans-data");
+        if (!cancelled && res && res.value) setLoans(JSON.parse(res.value));
+      } catch (e) {
+        // none yet
+      } finally {
+        if (!cancelled) setLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!loaded || loans === emptyRef.current) return;
+    (async () => {
+      try {
+        await storage.set("loans-data", JSON.stringify(loans));
+        setSaveError(false);
+      } catch (e) {
+        setSaveError(true);
+      }
+    })();
+  }, [loans, loaded]);
+
+  const payEntries = entries.filter((e) => e.type === "owe");
+  const card = { background: COLORS.cream, border: `1px solid ${COLORS.line}` };
+  const input = { border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink };
+
+  function saveLoan() {
+    const principal = Number(form.principal);
+    if (!form.lender.trim()) return setError("Хаанаас авсан/нэрээ оруулна уу.");
+    if (!principal || principal <= 0) return setError("Зээлийн дүнгээ оруулна уу.");
+    if (!form.date) return setError("Авсан огноогоо сонгоно уу.");
+    setError("");
+    const loan = {
+      id: form.id || genId(),
+      lender: form.lender.trim(),
+      principal,
+      date: form.date,
+      entryId: form.entryId || "",
+      purpose: form.purpose.trim(),
+      expenses: form.expenses || [],
+    };
+    setLoans((prev) => (prev.some((l) => l.id === loan.id) ? prev.map((l) => (l.id === loan.id ? loan : l)) : [...prev, loan]));
+    setForm(null);
+  }
+
+  function addExpense(loanId) {
+    const amt = Number(exp.amount);
+    if (!amt || amt <= 0) return;
+    const item = { id: genId(), amount: amt, note: exp.note.trim() || "Зарцуулалт", date: exp.date };
+    setLoans((prev) => prev.map((l) => (l.id === loanId ? { ...l, expenses: [item, ...(l.expenses || [])] } : l)));
+    setExp({ amount: "", note: "", date: formatDateInput(new Date()) });
+  }
+
+  function removeExpense(loanId, id) {
+    setLoans((prev) => prev.map((l) => (l.id === loanId ? { ...l, expenses: (l.expenses || []).filter((x) => x.id !== id) } : l)));
+  }
+
+  const sum = (arr) => arr.reduce((s, x) => s + (Number(x) || 0), 0);
+  const totals = loans.map((l) => loanRepayment(l, entries.find((e) => e.id === l.entryId)));
+
+  return (
+    <div className="min-h-screen p-4 max-w-2xl mx-auto" style={{ background: COLORS.paper, color: COLORS.ink }}>
+      <div className="flex items-center justify-between mb-4">
+        <button onClick={onBack} className="text-sm flex items-center gap-1" style={{ color: COLORS.inkSoft }}>
+          <ArrowLeft size={16} /> Буцах
+        </button>
+        <button
+          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", expenses: [] })}
+          className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5"
+          style={{ background: COLORS.ink, color: COLORS.cream }}
+        >
+          <Plus size={13} /> Зээл нэмэх
+        </button>
+      </div>
+      <h1 className="text-xl font-semibold mb-1" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Миний зээлүүд</h1>
+      {saveError && <p className="text-xs mb-2" style={{ color: COLORS.wine }}>Хадгалж чадсангүй. Сүлжээгээ шалгаарай.</p>}
+
+      {loans.length > 0 && (
+        <div className="grid grid-cols-3 gap-2 my-3">
+          {[
+            ["Авсан нийт", sum(loans.map((l) => l.principal))],
+            ["Төлсөн", sum(totals.map((t) => t.paid))],
+            ["Үлдсэн", sum(totals.map((t) => t.remaining))],
+          ].map(([l, v]) => (
+            <div key={l} className="rounded-xl p-3 text-center" style={card}>
+              <div className="text-sm font-semibold" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{fmtAmount(v)}</div>
+              <div className="text-xs" style={{ color: COLORS.inkSoft }}>{l}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {loaded && loans.length === 0 && (
+        <p className="text-sm text-center py-10" style={{ color: COLORS.inkSoft }}>
+          Зээл бүртгээгүй байна. "Зээл нэмэх" дарж эхлээрэй.
+        </p>
+      )}
+
+      <div className="space-y-3 mt-3">
+        {loans.map((l, i) => {
+          const t = totals[i];
+          const entry = entries.find((e) => e.id === l.entryId);
+          const spent = sum((l.expenses || []).map((x) => x.amount));
+          const base = t.total === null ? l.principal : t.total;
+          const pct = base > 0 ? Math.min(100, Math.round((t.paid / base) * 100)) : 0;
+          return (
+            <div key={l.id} className="rounded-2xl p-4" style={card}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium truncate">{l.lender}</p>
+                  <p className="text-xs" style={{ color: COLORS.inkSoft }}>
+                    {l.date} · {l.purpose || "зориулалт оруулаагүй"}
+                  </p>
+                </div>
+                <div className="flex gap-2 shrink-0" style={{ color: COLORS.inkSoft }}>
+                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal) })}><Pencil size={14} /></button>
+                  <button
+                    aria-label="Устгах"
+                    onClick={() => window.confirm("Энэ зээлийг устгах уу?") && setLoans((p) => p.filter((x) => x.id !== l.id))}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm mt-3" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+                <span style={{ color: COLORS.inkSoft }}>Авсан</span><span className="text-right">{fmtAmount(l.principal)}</span>
+                {t.total !== null && (<><span style={{ color: COLORS.inkSoft }}>Нийт төлөх</span><span className="text-right">{fmtAmount(t.total)}</span></>)}
+                <span style={{ color: COLORS.inkSoft }}>Төлсөн</span><span className="text-right">{fmtAmount(t.paid)}</span>
+                <span className="font-semibold">Үлдсэн</span><span className="text-right font-semibold">{fmtAmount(t.remaining)}</span>
+              </div>
+              <div className="h-2 rounded-full mt-2 overflow-hidden" style={{ background: COLORS.line }}>
+                <div style={{ width: `${pct}%`, height: "100%", background: COLORS.forest }} />
+              </div>
+              <p className="text-xs mt-1.5" style={{ color: COLORS.inkSoft }}>
+                {entry
+                  ? `Төлөлт: ${entry.name} (${fmtAmount(entry.amount)}${scheduleLabel(entry) ? " · " + scheduleLabel(entry) : ""})`
+                  : "Төлөлт холбоогүй — засаад хуанлийн төлбөрөө сонгоно уу."}
+                {entry && t.total === null && " · Дуусах өдөргүй тул үлдэгдлийг авсан дүнгээс тооцов."}
+              </p>
+
+              <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${COLORS.line}` }}>
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">Зарцуулалт</p>
+                  <p className="text-xs" style={{ fontFamily: "'IBM Plex Mono', monospace", color: COLORS.inkSoft }}>
+                    {fmtAmount(spent)} зарсан · {fmtAmount(l.principal - spent)} үлдсэн
+                  </p>
+                </div>
+                {(l.expenses || []).map((x) => (
+                  <div key={x.id} className="flex items-center justify-between text-xs py-1">
+                    <span className="truncate">{x.date} · {x.note}</span>
+                    <span className="flex items-center gap-2 shrink-0" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+                      {fmtAmount(x.amount)}
+                      <button aria-label="Устгах" onClick={() => removeExpense(l.id, x.id)} style={{ color: COLORS.inkSoft }}><X size={12} /></button>
+                    </span>
+                  </div>
+                ))}
+                {expenseFor === l.id ? (
+                  <div className="flex gap-1.5 mt-2">
+                    <input type="date" value={exp.date} onChange={(e) => setExp({ ...exp, date: e.target.value })} className="w-32 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <input value={exp.note} onChange={(e) => setExp({ ...exp, note: e.target.value })} placeholder="юунд" className="flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <input value={exp.amount} onChange={(e) => setExp({ ...exp, amount: e.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="дүн" className="w-20 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <button onClick={() => addExpense(l.id)} className="rounded-lg px-2.5 text-xs" style={{ background: COLORS.ink, color: COLORS.cream }}>+</button>
+                  </div>
+                ) : (
+                  <button onClick={() => setExpenseFor(l.id)} className="text-xs flex items-center gap-1 mt-2" style={{ color: COLORS.inkSoft }}>
+                    <Plus size={12} /> Зарцуулалт нэмэх
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {form && (
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={() => setForm(null)}>
+          <div className="w-full md:max-w-md max-h-[90vh] overflow-y-auto rounded-t-2xl md:rounded-2xl p-4 space-y-3" style={{ background: COLORS.paper }} onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-semibold">{form.id ? "Зээл засах" : "Шинэ зээл"}</h2>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Хаанаас авсан (банк / хүн)</label>
+              <input value={form.lender} onChange={(e) => setForm({ ...form, lender: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+            </div>
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан дүн (₮)</label>
+                <input value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              </div>
+              <div className="flex-1">
+                <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан огноо</label>
+                <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зориулалт (заавал биш)</label>
+              <input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+            </div>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Аль төлбөр нь энэ зээлийн төлөлт вэ?</label>
+              <select value={form.entryId} onChange={(e) => setForm({ ...form, entryId: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input}>
+                <option value="">— сонгоогүй —</option>
+                {payEntries.map((e) => (
+                  <option key={e.id} value={e.id}>{e.name} · {fmtAmount(e.amount)}</option>
+                ))}
+              </select>
+              <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
+                Эхлээд хуанли дээр төлбөрөө ("Би төлнө") бүртгэнэ. Тэнд ✓ тэмдэглэх бүрт энд төлсөн дүн нэмэгдэнэ.
+              </p>
+            </div>
+            {error && <p className="text-xs" style={{ color: COLORS.wine }}>{error}</p>}
+            <div className="flex gap-2">
+              <button onClick={() => setForm(null)} className="flex-1 rounded-lg py-2.5 text-sm" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>Болих</button>
+              <button onClick={saveLoan} className="flex-1 rounded-lg py-2.5 text-sm font-medium" style={{ background: COLORS.ink, color: COLORS.cream }}>Хадгалах</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SavingsSection({ onBack }) {
   const defaultDataRef = useRef(null);
   if (defaultDataRef.current === null) defaultDataRef.current = { goal: 0, start: 0, entries: [] };
@@ -1862,6 +2142,10 @@ export default function DebtTracker() {
 
   if (!user) return <AuthScreen />;
 
+  if (view === "loans") {
+    return <LoansSection entries={entries} onBack={() => setView("debts")} />;
+  }
+
   if (view === "admin" && isAdmin) {
     return <AdminPanel onBack={() => setView("debts")} />;
   }
@@ -1929,6 +2213,14 @@ export default function DebtTracker() {
             </h1>
           </div>
           <div className="flex items-center gap-2 mt-1 shrink-0">
+            <button
+              onClick={() => setView("loans")}
+              aria-label="Зээлүүд"
+              className="rounded-full p-2"
+              style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
+            >
+              <Landmark size={16} />
+            </button>
             <button
               onClick={() => setView("savings")}
               aria-label="Хадгаламж"
