@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   Plus,
   X,
@@ -63,6 +63,43 @@ function monthKeyOf(year, month) {
 function fmtAmount(n) {
   const num = Number(n) || 0;
   return num.toLocaleString("mn-MN", { maximumFractionDigits: 2 }) + "₮";
+}
+
+// Formats a raw numeric string with thousands separators: "3400000" -> "3,400,000" (keeps decimals).
+function groupDigits(raw) {
+  const str = String(raw ?? "");
+  const [int, dec] = str.split(".");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return dec !== undefined ? `${grouped}.${dec}` : grouped;
+}
+
+// Money input: shows 3,400,000 while the stored value stays the raw digits.
+function MoneyInput({ value, onChange, ...props }) {
+  const ref = useRef(null);
+  const caret = useRef(null);
+  function handle(e) {
+    const el = e.target;
+    const before = el.value.slice(0, el.selectionStart).replace(/[^0-9.]/g, "").length;
+    let raw = el.value.replace(/[^0-9.]/g, "");
+    const firstDot = raw.indexOf(".");
+    if (firstDot !== -1) raw = raw.slice(0, firstDot + 1) + raw.slice(firstDot + 1).replace(/\./g, "").slice(0, 2);
+    caret.current = before;
+    onChange(raw);
+  }
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || caret.current === null || document.activeElement !== el) return;
+    let count = 0;
+    let pos = 0;
+    const text = el.value;
+    while (pos < text.length && count < caret.current) {
+      if (/[0-9.]/.test(text[pos])) count++;
+      pos++;
+    }
+    el.setSelectionRange(pos, pos);
+    caret.current = null;
+  });
+  return <input {...props} ref={ref} value={groupDigits(value)} onChange={handle} inputMode="decimal" />;
 }
 
 function genId() {
@@ -501,10 +538,9 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
             <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
               Дүн (₮)
             </label>
-            <input
+            <MoneyInput
               value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-              inputMode="numeric"
+              onChange={setAmount}
               placeholder="0"
               className="w-full rounded-lg px-3 py-2 text-sm outline-none"
               style={{
@@ -1347,7 +1383,7 @@ function LoansSection({ entries, onBack }) {
                   <div className="flex gap-1.5 mt-2">
                     <input type="date" value={exp.date} onChange={(e) => setExp({ ...exp, date: e.target.value })} className="w-32 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
                     <input value={exp.note} onChange={(e) => setExp({ ...exp, note: e.target.value })} placeholder="юунд" className="flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
-                    <input value={exp.amount} onChange={(e) => setExp({ ...exp, amount: e.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="дүн" className="w-20 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <MoneyInput value={exp.amount} onChange={(v) => setExp({ ...exp, amount: v })} placeholder="дүн" className="w-20 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
                     <button onClick={() => addExpense(l.id)} className="rounded-lg px-2.5 text-xs" style={{ background: COLORS.ink, color: COLORS.cream }}>+</button>
                   </div>
                 ) : (
@@ -1372,7 +1408,7 @@ function LoansSection({ entries, onBack }) {
             <div className="flex gap-2">
               <div className="flex-1">
                 <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан дүн (₮)</label>
-                <input value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="numeric" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+                <MoneyInput value={form.principal} onChange={(v) => setForm({ ...form, principal: v })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
               </div>
               <div className="flex-1">
                 <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан огноо</label>
@@ -1403,7 +1439,7 @@ function LoansSection({ entries, onBack }) {
             </div>
             <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Төлсөн дүн — банкны "Төлсөн дүн" (₮, заавал биш)</label>
-              <input value={form.prePaid} onChange={(e) => setForm({ ...form, prePaid: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="numeric" placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              <MoneyInput value={form.prePaid} onChange={(v) => setForm({ ...form, prePaid: v })} placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
               {(() => {
                 const est = estimatePastPayments(form.date, entries.find((e) => e.id === form.entryId));
                 if (!est) return null;
@@ -1610,20 +1646,18 @@ function SavingsSection({ onBack }) {
             >
               <div>
                 <label className="text-xs" style={{ color: COLORS.inkSoft }}>Эхлэх дүн (одоо байгаа)</label>
-                <input
-                  type="number"
+                <MoneyInput
                   value={startInput}
-                  onChange={(e) => setStartInput(e.target.value)}
+                  onChange={setStartInput}
                   className="w-full rounded-lg px-3 py-2 text-sm mt-1"
                   style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
                 />
               </div>
               <div>
                 <label className="text-xs" style={{ color: COLORS.inkSoft }}>Зорилго</label>
-                <input
-                  type="number"
+                <MoneyInput
                   value={goalInput}
-                  onChange={(e) => setGoalInput(e.target.value)}
+                  onChange={setGoalInput}
                   className="w-full rounded-lg px-3 py-2 text-sm mt-1"
                   style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
                 />
@@ -1700,11 +1734,10 @@ function SavingsSection({ onBack }) {
             Хуримтлал нэмэх
           </h3>
           <div className="space-y-2">
-            <input
-              type="number"
-              placeholder="Дүн (жишээ: 45000)"
+            <MoneyInput
+              placeholder="Дүн (жишээ: 45,000)"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={setAmount}
               className="w-full rounded-lg px-3 py-2 text-sm"
               style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
             />
