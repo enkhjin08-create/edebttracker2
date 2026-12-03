@@ -1119,17 +1119,19 @@ function loanRepayment(loan, entry) {
 }
 
 // Rough estimate of what has already been paid: every installment due between the loan date and today.
-function estimatePastPayments(startStr, entry) {
+function estimatePastPayments(startStr, entry, toEnd = false) {
   if (!entry || !startStr) return null;
+  if (toEnd && (getScheduleType(entry) === "monthly" || getScheduleType(entry) === "weekly") && !entry.endDate) return null;
   const amt = Number(entry.amount) || 0;
   const sched = getScheduleType(entry);
   const start = new Date(startStr + "T00:00:00");
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const last = entry.endDate && new Date(entry.endDate + "T00:00:00") < today ? new Date(entry.endDate + "T00:00:00") : today;
+  const endD = entry.endDate ? new Date(entry.endDate + "T00:00:00") : null;
+  const last = toEnd ? endD : endD && endD < today ? endD : today;
   let count = 0;
   if (sched === "custom") {
-    count = (entry.customDates || []).filter((d) => d >= startStr && new Date(d + "T00:00:00") <= today).length;
+    count = (entry.customDates || []).filter((d) => d >= startStr && (toEnd || new Date(d + "T00:00:00") <= today)).length;
   } else if (sched === "monthly") {
     for (let y = start.getFullYear(), m = start.getMonth(); new Date(y, m, 1) <= last; ) {
       const dt = new Date(y, m, Math.min(entry.dueDay, daysInMonth(y, m)));
@@ -1293,6 +1295,19 @@ function LoansSection({ entries, onBack }) {
                 <span style={{ color: COLORS.inkSoft }}>Зээлийн дүн</span><span className="text-right">{fmtAmount(l.principal)}</span>
                 <span style={{ color: COLORS.inkSoft }}>Төлсөн дүн</span><span className="text-right">{fmtAmount(t.principalPaid)}</span>
                 <span className="font-semibold">Үлдэгдэл зээл</span><span className="text-right font-semibold">{fmtAmount(t.principalLeft)}</span>
+                {(() => {
+                  const all = estimatePastPayments(l.date, entry, true);
+                  if (!all) return null;
+                  const interest = all.total - l.principal;
+                  return (
+                    <>
+                      <span style={{ color: COLORS.inkSoft }}>Хүүтэйгээ нийт төлөх</span>
+                      <span className="text-right">{fmtAmount(all.total)}</span>
+                      <span style={{ color: COLORS.inkSoft }}>Үүнээс хүү</span>
+                      <span className="text-right">{interest > 0 ? fmtAmount(interest) : "—"}</span>
+                    </>
+                  );
+                })()}
                 {t.upcomingCount !== null && (
                   <>
                     <span style={{ color: COLORS.inkSoft }}>Үлдсэн төлөлт</span>
