@@ -1249,9 +1249,8 @@ function estimatePastPayments(startStr, entry, toEnd = false) {
       if (m > 11) { m = 0; y++; }
     }
   } else if (sched === "daily") {
-    for (let d = new Date(start); d <= last; d.setDate(d.getDate() + 1)) {
-      if (!entry.startDate || formatDateInput(d) >= entry.startDate) count++;
-    }
+    // counted from the loan date (the entry's own start date only says when calendar tracking began)
+    for (let d = new Date(start); d <= last; d.setDate(d.getDate() + 1)) count++;
   } else if (sched === "weekly") {
     for (let d = new Date(start); d <= last; d.setDate(d.getDate() + 1)) if (d.getDay() === (entry.weekday ?? 0)) count++;
   } else {
