@@ -1118,6 +1118,33 @@ function loanRepayment(loan, entry) {
   return out;
 }
 
+// Rough estimate of what has already been paid: every installment due between the loan date and today.
+function estimatePastPayments(startStr, entry) {
+  if (!entry || !startStr) return null;
+  const amt = Number(entry.amount) || 0;
+  const sched = getScheduleType(entry);
+  const start = new Date(startStr + "T00:00:00");
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const last = entry.endDate && new Date(entry.endDate + "T00:00:00") < today ? new Date(entry.endDate + "T00:00:00") : today;
+  let count = 0;
+  if (sched === "custom") {
+    count = (entry.customDates || []).filter((d) => d >= startStr && new Date(d + "T00:00:00") <= today).length;
+  } else if (sched === "monthly") {
+    for (let y = start.getFullYear(), m = start.getMonth(); new Date(y, m, 1) <= last; ) {
+      const dt = new Date(y, m, Math.min(entry.dueDay, daysInMonth(y, m)));
+      if (dt >= start && dt <= last) count++;
+      m++;
+      if (m > 11) { m = 0; y++; }
+    }
+  } else if (sched === "weekly") {
+    for (let d = new Date(start); d <= last; d.setDate(d.getDate() + 1)) if (d.getDay() === (entry.weekday ?? 0)) count++;
+  } else {
+    return null;
+  }
+  return { count, total: count * amt, amt };
+}
+
 function LoansSection({ entries, onBack }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
@@ -1338,6 +1365,18 @@ function LoansSection({ entries, onBack }) {
               </div>
             </div>
             <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Аль төлбөр нь энэ зээлийн төлөлт вэ?</label>
+              <select value={form.entryId} onChange={(e) => setForm({ ...form, entryId: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input}>
+                <option value="">— сонгоогүй —</option>
+                {payEntries.map((e) => (
+                  <option key={e.id} value={e.id}>{e.name} · {fmtAmount(e.amount)}</option>
+                ))}
+              </select>
+              <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
+                Эхлээд хуанли дээр төлбөрөө ("Би төлнө") бүртгэнэ. Тэнд ✓ тэмдэглэх бүрт энд төлсөн дүн нэмэгдэнэ.
+              </p>
+            </div>
+            <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зээлийн хүү (%, заавал биш)</label>
               <div className="flex gap-2">
                 <input value={form.interestRate} onChange={(e) => setForm({ ...form, interestRate: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" placeholder="жишээ: 1.8" className="flex-1 rounded-lg px-3 py-2 text-sm outline-none" style={input} />
@@ -1350,6 +1389,21 @@ function LoansSection({ entries, onBack }) {
             <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Төлсөн дүн — банкны "Төлсөн дүн" (₮, заавал биш)</label>
               <input value={form.prePaid} onChange={(e) => setForm({ ...form, prePaid: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="numeric" placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              {(() => {
+                const est = estimatePastPayments(form.date, entries.find((e) => e.id === form.entryId));
+                if (!est) return null;
+                return (
+                  <div className="rounded-lg p-2 mt-1.5 text-xs flex items-center justify-between gap-2" style={{ background: COLORS.cream, border: `1px dashed ${COLORS.line}`, color: COLORS.inkSoft }}>
+                    <span>
+                      Одоог хүртэл {est.count} төлөлт × {fmtAmount(est.amt)} ≈ <b style={{ color: COLORS.ink }}>{fmtAmount(est.total)}</b> төлсөн байх магадлалтай
+                      (хүү орсон нийт төлөлт тул банкны "Төлсөн дүн"-гээс их байж болно).
+                    </span>
+                    <button onClick={() => setForm({ ...form, prePaid: String(est.total) })} className="rounded-lg px-2 py-1 shrink-0" style={{ background: COLORS.ink, color: COLORS.cream }}>
+                      Ашиглах
+                    </button>
+                  </div>
+                );
+              })()}
               <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
                 Банкны зээлийн цонхон дээрх "Төлсөн дүн"-г хуулна (хүү оролцоогүй, зөвхөн зээлийн үндсэн төлөгдсөн хэсэг). Үлдэгдэл зээл = зээлийн дүн − төлсөн дүн. Банк шинэчлэгдэх үед энийг засна.
               </p>
@@ -1357,18 +1411,6 @@ function LoansSection({ entries, onBack }) {
             <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зориулалт (заавал биш)</label>
               <input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
-            </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Аль төлбөр нь энэ зээлийн төлөлт вэ?</label>
-              <select value={form.entryId} onChange={(e) => setForm({ ...form, entryId: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input}>
-                <option value="">— сонгоогүй —</option>
-                {payEntries.map((e) => (
-                  <option key={e.id} value={e.id}>{e.name} · {fmtAmount(e.amount)}</option>
-                ))}
-              </select>
-              <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
-                Эхлээд хуанли дээр төлбөрөө ("Би төлнө") бүртгэнэ. Тэнд ✓ тэмдэглэх бүрт энд төлсөн дүн нэмэгдэнэ.
-              </p>
             </div>
             {error && <p className="text-xs" style={{ color: COLORS.wine }}>{error}</p>}
             <div className="flex gap-2">
