@@ -1552,6 +1552,7 @@ export default function DebtTracker() {
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const [selectedDay, setSelectedDay] = useState(null);
+  const [showAll, setShowAll] = useState(false);
   const [modalState, setModalState] = useState(null); // { initial, defaultDate } | null
 
   // auth state
@@ -2012,10 +2013,13 @@ export default function DebtTracker() {
                 })}
               </div>
             </div>
+          </div>
 
-            {selectedDay && (
+          {/* Day column + all-entries button */}
+          <div className="md:w-80 shrink-0">
+{selectedDay && (
               <div
-                className="rounded-2xl p-4 mt-3"
+                className="rounded-2xl p-4"
                 style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
               >
                 <div className="flex items-center justify-between mb-2">
@@ -2101,10 +2105,24 @@ export default function DebtTracker() {
                 )}
               </div>
             )}
+            {!selectedDay && (
+              <div className="rounded-2xl p-4 text-sm text-center" style={{ background: COLORS.cream, border: `1px dashed ${COLORS.line}`, color: COLORS.inkSoft }}>
+                Календарь дээрх өдөр дээр дарж тухайн өдрийн төлбөрийг харна уу.
+              </div>
+            )}
+            <button
+              onClick={() => setShowAll(true)}
+              className="w-full mt-3 rounded-xl py-2.5 text-sm"
+              style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
+            >
+              Бүх бүртгэл ({sortedAllEntries.length})
+            </button>
           </div>
 
-          {/* List column */}
-          <div className="md:w-80 shrink-0">
+          {showAll && (
+          <div className="fixed inset-0 z-40 flex items-end md:items-center justify-center p-0 md:p-6" style={{ background: "rgba(42,38,32,0.5)" }} onClick={() => setShowAll(false)}>
+          <div className="w-full md:max-w-md max-h-[85vh] overflow-y-auto rounded-t-2xl md:rounded-2xl p-4" style={{ background: COLORS.paper }} onClick={(ev) => ev.stopPropagation()}>
+            <button onClick={() => setShowAll(false)} className="text-xs mb-2" style={{ color: COLORS.inkSoft }}>✕ Хаах</button>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-medium" style={{ color: COLORS.ink }}>
                 Бүх бүртгэл
@@ -2190,6 +2208,8 @@ export default function DebtTracker() {
               </ul>
             )}
           </div>
+          </div>
+          )}
         </div>
       </div>
 
