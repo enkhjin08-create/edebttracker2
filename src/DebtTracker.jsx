@@ -1076,7 +1076,8 @@ function fmtSavings(n) {
 // Repayment totals for a loan, derived from the linked payment entry (the one you tick off in the calendar).
 function loanRepayment(loan, entry) {
   const principal = Number(loan.principal) || 0;
-  if (!entry) return { total: null, paid: 0, remaining: principal, linked: false };
+  const pre = Number(loan.prePaid) || 0;
+  if (!entry) return { total: null, paid: pre, remaining: Math.max(0, principal - pre), linked: false };
   const amt = Number(entry.amount) || 0;
   const sched = getScheduleType(entry);
   let count = null;
@@ -1109,7 +1110,7 @@ function loanRepayment(loan, entry) {
     count = 1;
     paidCount = entry.isPaid ? 1 : 0;
   }
-  const paid = paidCount * amt;
+  const paid = paidCount * amt + pre;
   const total = count === null ? null : count * amt;
   return { total, paid, remaining: Math.max(0, (total === null ? principal : total) - paid), linked: true };
 }
@@ -1169,6 +1170,7 @@ function LoansSection({ entries, onBack }) {
       date: form.date,
       entryId: form.entryId || "",
       purpose: form.purpose.trim(),
+      prePaid: Number(form.prePaid) || 0,
       expenses: form.expenses || [],
     };
     setLoans((prev) => (prev.some((l) => l.id === loan.id) ? prev.map((l) => (l.id === loan.id ? loan : l)) : [...prev, loan]));
@@ -1197,7 +1199,7 @@ function LoansSection({ entries, onBack }) {
           <ArrowLeft size={16} /> Буцах
         </button>
         <button
-          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", expenses: [] })}
+          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", prePaid: "", expenses: [] })}
           className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5"
           style={{ background: COLORS.ink, color: COLORS.cream }}
         >
@@ -1245,7 +1247,7 @@ function LoansSection({ entries, onBack }) {
                   </p>
                 </div>
                 <div className="flex gap-2 shrink-0" style={{ color: COLORS.inkSoft }}>
-                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal) })}><Pencil size={14} /></button>
+                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal), prePaid: l.prePaid ? String(l.prePaid) : "" })}><Pencil size={14} /></button>
                   <button
                     aria-label="Устгах"
                     onClick={() => window.confirm("Энэ зээлийг устгах уу?") && setLoans((p) => p.filter((x) => x.id !== l.id))}
@@ -1258,7 +1260,8 @@ function LoansSection({ entries, onBack }) {
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm mt-3" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
                 <span style={{ color: COLORS.inkSoft }}>Авсан</span><span className="text-right">{fmtAmount(l.principal)}</span>
                 {t.total !== null && (<><span style={{ color: COLORS.inkSoft }}>Нийт төлөх</span><span className="text-right">{fmtAmount(t.total)}</span></>)}
-                <span style={{ color: COLORS.inkSoft }}>Төлсөн</span><span className="text-right">{fmtAmount(t.paid)}</span>
+                {l.prePaid > 0 && (<><span style={{ color: COLORS.inkSoft }}>Өмнө төлсөн</span><span className="text-right">{fmtAmount(l.prePaid)}</span></>)}
+                <span style={{ color: COLORS.inkSoft }}>Төлсөн нийт</span><span className="text-right">{fmtAmount(t.paid)}</span>
                 <span className="font-semibold">Үлдсэн</span><span className="text-right font-semibold">{fmtAmount(t.remaining)}</span>
               </div>
               <div className="h-2 rounded-full mt-2 overflow-hidden" style={{ background: COLORS.line }}>
@@ -1322,6 +1325,13 @@ function LoansSection({ entries, onBack }) {
                 <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан огноо</label>
                 <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
               </div>
+            </div>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Өмнө нь төлсөн дүн (₮, заавал биш)</label>
+              <input value={form.prePaid} onChange={(e) => setForm({ ...form, prePaid: e.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
+                Энэ app-д бүртгэхээс өмнө төлсөн, хуанли дээр ✓ тэмдэглээгүй төлөлтүүдийн нийлбэр.
+              </p>
             </div>
             <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зориулалт (заавал биш)</label>
