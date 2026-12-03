@@ -19,6 +19,7 @@ import {
   Copy,
   PiggyBank,
   Landmark,
+  Bell,
   ArrowLeft,
 } from "lucide-react";
 import { storage, touchProfile, listProfiles, ADMIN_EMAIL } from "./storage.js";
@@ -101,6 +102,20 @@ function MoneyInput({ value, onChange, ...props }) {
   });
   return <input {...props} ref={ref} value={groupDigits(value)} onChange={handle} inputMode="decimal" />;
 }
+
+// What's new — newest first. Add an entry with a higher id to notify users again.
+const UPDATES = [
+  { id: 10, date: "2026-12-03", title: "Зээлийн зөвлөмж", text: "Зээлийн хуудас дээр аль зээлийг түрүүлж төлөх, хүү өндөр зээл, үлдсэн хүүгийн зардал, хугацаа хэтэрсэн төлбөр зэрэг зөвлөмж гарна." },
+  { id: 9, date: "2026-12-03", title: "Зээлийн хугацаа, хүү, хүүтэйгээ нийт төлөх дүн", text: "Зээл бүрт хугацаа (сар), хүү (сарын/жилийн), өмнө төлсөн дүнг оруулна. Нийт хэдийг хүүтэйгээ төлөх, үлдсэн төлөлт хэд болохыг харуулна." },
+  { id: 8, date: "2026-12-03", title: "Зээл бүртгэх хэсэг", text: "Нүүр хуудасны банкны дүрстэй товчоор орно. Авсан зээл, төлсөн, үлдэгдэл, мөн зээлийн мөнгийг юунд зарцуулсан бүртгэлтэй." },
+  { id: 7, date: "2026-12-03", title: "Дуусах өдөртэй төлбөр", text: "Сар бүрийн болон 7 хоног бүрийн төлбөрт дуусах өдөр сонгож болно." },
+  { id: 6, date: "2026-12-03", title: "7 хоног бүрийн төлбөр", text: "Жишээ нь ням гариг бүр цалин өгдөг бол гарагаа сонгоход сар бүрийн бүх ням гарагт хуанли дээр гарна." },
+  { id: 5, date: "2026-12-03", title: "Сард 2 удаа төлөх төлбөр", text: "\"X удаа\" хэсэгт өдрүүдээ (жишээ нь 5,20) бичиж автоматаар үүсгэнэ. Нийт, төлсөн, үлдсэн дүн харагдана." },
+  { id: 4, date: "2026-12-03", title: "Хуанлийн хажууд тухайн өдрийн төлбөр", text: "Өдөр дээр дарахад тэр өдрийн төлбөр хажууд гарна. Бүх бүртгэл тусдаа \"Бүх бүртгэл\" товчоор нээгдэнэ." },
+  { id: 3, date: "2026-12-03", title: "Дүнгийн таслал", text: "Дүн оруулахад 3,400,000 гэж 3 оронтой таслалтай харагдана." },
+  { id: 2, date: "2026-12-01", title: "Линк хуваалцахад зураг гарна", text: "Facebook дээр линкээ хуваалцахад app-ийн зураг, гарчигтай preview гарна." },
+];
+const LATEST_UPDATE_ID = UPDATES[0].id;
 
 function genId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -2185,6 +2200,8 @@ export default function DebtTracker() {
   const [savingsUnlocked, setSavingsUnlocked] = useState(false);
   const [savingsPin, setSavingsPin] = useState(undefined); // undefined = loading, null = not set yet
   const [showSettings, setShowSettings] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
+  const [seenUpdate, setSeenUpdate] = useState(null); // null = not loaded yet
   const [entries, setEntries] = useState([]);
   const [loadedFor, setLoadedFor] = useState(null); // uid whose data is currently in `entries`
   const [saveError, setSaveError] = useState(false);
@@ -2212,6 +2229,36 @@ export default function DebtTracker() {
   useEffect(() => {
     if (uid) touchProfile().catch(() => {});
   }, [uid]);
+
+  useEffect(() => {
+    setSeenUpdate(null);
+    setShowUpdates(false);
+    if (!uid) return;
+    let cancelled = false;
+    (async () => {
+      let seen = 0;
+      try {
+        const res = await storage.get("seen-update");
+        seen = Number(JSON.parse(res.value)) || 0;
+      } catch (e) {
+        // never opened yet
+      }
+      if (!cancelled) setSeenUpdate(seen);
+    })();
+    return () => { cancelled = true; };
+  }, [uid]);
+
+  function closeUpdates() {
+    setShowUpdates(false);
+    setSeenUpdate((v) => (v === null ? v : Math.max(v, LATEST_UPDATE_ID)));
+  }
+
+  function openUpdates() {
+    setShowUpdates(true);
+    if (seenUpdate !== null && seenUpdate < LATEST_UPDATE_ID) {
+      storage.set("seen-update", JSON.stringify(LATEST_UPDATE_ID)).catch(() => {});
+    }
+  }
 
   // load this user's entries (and reset everything when the account changes)
   useEffect(() => {
@@ -2491,6 +2538,22 @@ export default function DebtTracker() {
             </h1>
           </div>
           <div className="flex items-center gap-2 mt-1 shrink-0">
+            <button
+              onClick={openUpdates}
+              aria-label="Шинэчлэлтүүд"
+              className="rounded-full p-2 relative"
+              style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
+            >
+              <Bell size={16} />
+              {seenUpdate !== null && seenUpdate < LATEST_UPDATE_ID && (
+                <span
+                  className="absolute -top-0.5 -right-0.5 rounded-full text-[10px] leading-none flex items-center justify-center"
+                  style={{ background: COLORS.wine, color: COLORS.cream, minWidth: 16, height: 16, padding: "0 4px" }}
+                >
+                  {UPDATES.filter((u) => u.id > seenUpdate).length}
+                </span>
+              )}
+            </button>
             <button
               onClick={() => setView("loans")}
               aria-label="Зээлүүд"
@@ -2885,6 +2948,32 @@ export default function DebtTracker() {
           onSave={saveEntry}
           onClose={() => setModalState(null)}
         />
+      )}
+
+      {showUpdates && (
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={closeUpdates}>
+          <div className="w-full md:max-w-md max-h-[85vh] overflow-y-auto rounded-t-2xl md:rounded-2xl p-4" style={{ background: COLORS.paper }} onClick={(ev) => ev.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold">Шинэчлэлтүүд</h2>
+              <button onClick={closeUpdates} aria-label="Хаах" style={{ color: COLORS.inkSoft }}><X size={18} /></button>
+            </div>
+            <div className="space-y-3">
+              {UPDATES.map((u) => {
+                const isNew = seenUpdate !== null && u.id > seenUpdate;
+                return (
+                  <div key={u.id} className="rounded-xl p-3" style={{ background: COLORS.cream, border: `1px solid ${isNew ? COLORS.wine : COLORS.line}` }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-medium">{u.title}</p>
+                      {isNew && <span className="text-[10px] rounded-full px-1.5 py-0.5" style={{ background: COLORS.wine, color: COLORS.cream }}>Шинэ</span>}
+                    </div>
+                    <p className="text-xs mt-1" style={{ color: COLORS.ink }}>{u.text}</p>
+                    <p className="text-[11px] mt-1.5" style={{ color: COLORS.inkSoft }}>{u.date}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
 
       {showSettings && (
