@@ -2522,7 +2522,7 @@ export default function DebtTracker() {
       `}</style>
 
       <div className="max-w-5xl mx-auto px-4 py-6 md:py-10 pb-24">
-        <header className="mb-6 flex items-start justify-between gap-3">
+        <header className="mb-6 flex flex-col md:flex-row md:items-start md:justify-between gap-3">
           <div>
             <p
               className="text-xs uppercase mb-1"
@@ -2537,14 +2537,14 @@ export default function DebtTracker() {
               Зээл, төлбөрийн хуанли
             </h1>
           </div>
-          <div className="flex items-center gap-2 mt-1 shrink-0">
+          <div className="flex items-center gap-2 md:mt-1 flex-wrap">
             <button
               onClick={openUpdates}
               aria-label="Шинэчлэлтүүд"
-              className="rounded-full p-2 relative"
+              className="rounded-full p-2 md:p-2 px-3 relative flex items-center gap-1.5"
               style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
             >
-              <Bell size={16} />
+              <Bell size={16} /><span className="text-xs md:hidden">Шинэ</span>
               {seenUpdate !== null && seenUpdate < LATEST_UPDATE_ID && (
                 <span
                   className="absolute -top-0.5 -right-0.5 rounded-full text-[10px] leading-none flex items-center justify-center"
@@ -2557,26 +2557,26 @@ export default function DebtTracker() {
             <button
               onClick={() => setView("loans")}
               aria-label="Зээлүүд"
-              className="rounded-full p-2"
+              className="rounded-full p-2 px-3 md:px-2 flex items-center gap-1.5"
               style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
             >
-              <Landmark size={16} />
+              <Landmark size={16} /><span className="text-xs md:hidden">Зээл</span>
             </button>
             <button
               onClick={() => setView("savings")}
               aria-label="Хадгаламж"
-              className="rounded-full p-2"
+              className="rounded-full p-2 px-3 md:px-2 flex items-center gap-1.5"
               style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
             >
-              <PiggyBank size={16} />
+              <PiggyBank size={16} /><span className="text-xs md:hidden">Хадгаламж</span>
             </button>
             <button
               onClick={() => setShowSettings(true)}
               aria-label="Тохиргоо"
-              className="rounded-full p-2"
+              className="rounded-full p-2 px-3 md:px-2 flex items-center gap-1.5"
               style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
             >
-              <Settings size={16} />
+              <Settings size={16} /><span className="text-xs md:hidden">Тохиргоо</span>
             </button>
           </div>
         </header>
