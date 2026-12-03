@@ -81,8 +81,8 @@ function getScheduleType(entry) {
 
 function scheduleLabel(entry) {
   const schedule = getScheduleType(entry);
-  if (schedule === "monthly") return "сар бүр";
-  if (schedule === "weekly") return `7 хоног бүр ${WEEKDAY_NAMES[entry.weekday ?? 0]}`;
+  if (schedule === "monthly") return entry.endDate ? `сар бүр · ${entry.endDate} хүртэл` : "сар бүр";
+  if (schedule === "weekly") return `7 хоног бүр ${WEEKDAY_NAMES[entry.weekday ?? 0]}${entry.endDate ? ` · ${entry.endDate} хүртэл` : ""}`;
   if (schedule === "custom") {
     const total = (entry.customDates || []).length;
     const paid = (entry.paidDates || []).length;
@@ -147,6 +147,7 @@ function getOccurrencesForMonth(entries, year, month) {
     const schedule = getScheduleType(e);
     if (schedule === "monthly") {
       const day = Math.min(e.dueDay, numDays);
+      if (e.endDate && formatDateInput(new Date(year, month, day)) > e.endDate) return;
       occ.push({
         entry: e,
         day,
@@ -158,6 +159,7 @@ function getOccurrencesForMonth(entries, year, month) {
         const dt = new Date(year, month, d);
         if (dt.getDay() === (e.weekday ?? 0)) {
           const ds = formatDateInput(dt);
+          if (e.endDate && ds > e.endDate) continue;
           occ.push({ entry: e, day: d, occKey: ds, isPaid: (e.paidDates || []).includes(ds) });
         }
       }
@@ -185,6 +187,12 @@ function getOccurrencesForMonth(entries, year, month) {
 
 // next due date (for sorting the master list), returns a Date or null
 function nextDueDate(entry, fromDate) {
+  const d = nextDueDateRaw(entry, fromDate);
+  if (d && entry.endDate && formatDateInput(d) > entry.endDate) return null;
+  return d;
+}
+
+function nextDueDateRaw(entry, fromDate) {
   const schedule = getScheduleType(entry);
   if (schedule === "monthly") {
     const y = fromDate.getFullYear();
@@ -336,6 +344,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
   const [type, setType] = useState(initial?.type || "owe");
   const [amount, setAmount] = useState(initial?.amount ? String(initial.amount) : "");
   const [scheduleType, setScheduleType] = useState(getScheduleType(initial || {}) || "once");
+  const [endDate, setEndDate] = useState(initial?.endDate || "");
   const [weekday, setWeekday] = useState(initial?.weekday ?? 0);
   const [dueDay, setDueDay] = useState(initial?.dueDay ? String(initial.dueDay) : "1");
   const [dueDate, setDueDate] = useState(initial?.dueDate || defaultDate || "");
@@ -415,6 +424,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
       isRecurring: scheduleType === "monthly",
       dueDay: scheduleType === "monthly" ? Number(dueDay) : null,
       weekday: scheduleType === "weekly" ? weekday : null,
+      endDate: (scheduleType === "monthly" || scheduleType === "weekly") && endDate ? endDate : null,
       dueDate: scheduleType === "once" ? dueDate : null,
       customDates: scheduleType === "custom" ? cleanedCustomDates : [],
       notes: notes.trim(),
@@ -570,6 +580,28 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
                 className="w-full rounded-lg px-3 py-2 text-sm outline-none"
                 style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }}
               />
+            </div>
+          )}
+
+          {(scheduleType === "monthly" || scheduleType === "weekly") && (
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
+                Дуусах өдөр (заавал биш)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="flex-1 rounded-lg px-3 py-2 text-sm outline-none"
+                  style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }}
+                />
+                {endDate && (
+                  <button onClick={() => setEndDate("")} className="text-xs px-2" style={{ color: COLORS.inkSoft }}>
+                    Арилгах
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -2227,7 +2259,7 @@ export default function DebtTracker() {
                             style={{ fontFamily: "'IBM Plex Mono', monospace", color: COLORS.inkSoft }}
                           >
                             {fmtAmount(e.amount)}
-                            {e.isRecurring ? " · сар бүр" : ""}
+                            {e.isRecurring ? ` · ${scheduleLabel(e)}` : ""}
                             {getScheduleType(e) === "weekly" ? ` · ${scheduleLabel(e)}` : ""}
                             {scheduleLabel(e) && getScheduleType(e) === "custom" ? ` · ${scheduleLabel(e)}` : ""}
                           </p>
