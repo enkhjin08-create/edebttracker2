@@ -108,6 +108,34 @@ function generateCustomDates(startDateStr, count) {
   return dates;
 }
 
+// Generate `count` dates on the given days of each month (e.g. [5, 20]), starting on/after startDateStr.
+function generateDatesOnDays(startDateStr, days, count) {
+  const start = new Date(startDateStr + "T00:00:00");
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const dates = [];
+  let y = start.getFullYear();
+  let m = start.getMonth();
+  while (dates.length < count && dates.length < 500) {
+    const nd = daysInMonth(y, m);
+    for (const d of sorted) {
+      const dt = new Date(y, m, Math.min(d, nd));
+      if (dt >= start && dates.length < count) dates.push(formatDateInput(dt));
+    }
+    m++;
+    if (m > 11) { m = 0; y++; }
+  }
+  return dates;
+}
+
+// Total / paid / remaining money for a fixed-payment (custom) loan.
+function loanSummary(entry) {
+  if (getScheduleType(entry) !== "custom") return null;
+  const amt = Number(entry.amount) || 0;
+  const total = (entry.customDates || []).length * amt;
+  const paid = (entry.paidDates || []).length * amt;
+  return { total, paid, remaining: total - paid };
+}
+
 function getOccurrencesForMonth(entries, year, month) {
   const numDays = daysInMonth(year, month);
   const mKey = monthKeyOf(year, month);
@@ -296,6 +324,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
   const [dueDate, setDueDate] = useState(initial?.dueDate || defaultDate || "");
   const [customDates, setCustomDates] = useState(initial?.customDates || []);
   const [customCount, setCustomCount] = useState("4");
+  const [customDays, setCustomDays] = useState("");
   const [customStart, setCustomStart] = useState(initial?.customDates?.[0] || defaultDate || "");
   const [notes, setNotes] = useState(initial?.notes || "");
   const [error, setError] = useState("");
@@ -311,7 +340,11 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
       return;
     }
     setError("");
-    setCustomDates(generateCustomDates(customStart, count));
+    const days = customDays
+      .split(/[^0-9]+/)
+      .map(Number)
+      .filter((n) => n >= 1 && n <= 31);
+    setCustomDates(days.length ? generateDatesOnDays(customStart, days, count) : generateCustomDates(customStart, count));
   }
 
   function updateCustomDate(index, value) {
@@ -532,8 +565,9 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
               style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}` }}
             >
               <p className="text-xs mb-2" style={{ color: COLORS.inkSoft }}>
-                Жишээ: 4 удаа сар бүр адил дүнгээр төлөх. Эхний өдөр, удаа тоогоо оруулаад автоматаар үүсгэ,
-                дараа нь өдрүүдийг өөрчилж/устгаж болно.
+                Жишээ: 4 удаа сар бүр адил дүнгээр төлөх. Эхний өдөр, нийт удаа тоогоо оруулаад автоматаар үүсгэ.
+                Сард 2 удаа бол "өдөр" талбарт 5,20 гэж бичнэ (удаа = нийт төлөлтийн тоо, жишээ нь 6 сар × 2 = 12).
+                Дараа нь өдрүүдийг өөрчилж/устгаж болно.
               </p>
               <div className="flex gap-2 mb-2">
                 <input
@@ -549,6 +583,13 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
                   inputMode="numeric"
                   placeholder="удаа"
                   className="w-16 rounded-lg px-2 py-1.5 text-xs outline-none text-center"
+                  style={{ border: `1px solid ${COLORS.line}`, background: COLORS.cream, color: COLORS.ink }}
+                />
+                <input
+                  value={customDays}
+                  onChange={(e) => setCustomDays(e.target.value.replace(/[^0-9, ]/g, ""))}
+                  placeholder="өдөр: 5,20"
+                  className="w-20 rounded-lg px-2 py-1.5 text-xs outline-none text-center"
                   style={{ border: `1px solid ${COLORS.line}`, background: COLORS.cream, color: COLORS.ink }}
                 />
                 <button
@@ -2037,6 +2078,7 @@ export default function DebtTracker() {
                             }}
                           >
                             {fmtAmount(o.entry.amount)} {scheduleLabel(o.entry) && `· ${scheduleLabel(o.entry)}`}
+                            {loanSummary(o.entry) && ` · үлдсэн ${fmtAmount(loanSummary(o.entry).remaining)}`}
                           </p>
                         </div>
                         <button
@@ -2117,6 +2159,12 @@ export default function DebtTracker() {
                             {e.isRecurring ? " · сар бүр" : ""}
                             {scheduleLabel(e) && getScheduleType(e) === "custom" ? ` · ${scheduleLabel(e)}` : ""}
                           </p>
+                          {loanSummary(e) && (
+                            <p className="text-xs" style={{ fontFamily: "'IBM Plex Mono', monospace", color: COLORS.inkSoft }}>
+                              Нийт {fmtAmount(loanSummary(e).total)} · Төлсөн {fmtAmount(loanSummary(e).paid)} ·{" "}
+                              <b style={{ color: COLORS.ink }}>Үлдсэн {fmtAmount(loanSummary(e).remaining)}</b>
+                            </p>
+                          )}
                           {nd && (
                             <p
                               className="text-xs mt-0.5"
