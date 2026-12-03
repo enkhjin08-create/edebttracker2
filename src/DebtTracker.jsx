@@ -1201,6 +1201,112 @@ function entryWithTerm(loan, entry) {
   return !entry.endDate && end ? { ...entry, endDate: end } : entry;
 }
 
+// Rule-based tips from the loans' rates, balances, payments and spending.
+function buildLoanAdvice(loans, entries) {
+  const tips = [];
+  const todayD = new Date();
+  const annual = (l) =>
+    l.interestRate === "" || l.interestRate == null ? null : Number(l.interestRate) * (l.interestUnit === "year" ? 1 : 12);
+  const rows = loans.map((l) => {
+    const entry = entryWithTerm(l, entries.find((e) => e.id === l.entryId));
+    return { l, entry, t: loanRepayment(l, entry), rate: annual(l) };
+  });
+  const active = rows.filter((r) => r.t.principalLeft > 0);
+  if (active.length === 0) return tips;
+
+  // 1. Which to pay down first (avalanche: highest rate first)
+  const withRate = active.filter((r) => r.rate !== null).sort((a, b) => b.rate - a.rate);
+  if (withRate.length >= 2 && withRate[0].rate > withRate[1].rate) {
+    const top = withRate[0];
+    tips.push({
+      tone: "forest",
+      title: "Эхлээд энийг түрүүлж төл",
+      text: `«${top.l.lender}» — жилийн ${top.rate.toFixed(1)}% хүүтэй, бусдаасаа хамгийн өндөр. Илүү мөнгө гарвал эхлээд үүнд хийвэл хүүгийн зардал хамгийн их хэмнэгдэнэ. Бусдыг заавал төлөх доод төлбөрөөр нь үргэлжлүүл.`,
+    });
+  } else if (withRate.length === 1 && active.length === 1) {
+    const r = withRate[0];
+    tips.push({
+      tone: "forest",
+      title: "Илүү төлвөл хэмнэнэ",
+      text: `«${r.l.lender}» (жилийн ${r.rate.toFixed(1)}%) — илүү мөнгө гарвал үндсэн зээлд нь урьдчилж төлөх тусам хүүгийн зардал буурна.`,
+    });
+  }
+  if (active.length >= 2 && withRate.length >= 2 && withRate[0].rate === withRate[1].rate) {
+    const small = [...active].sort((a, b) => a.t.principalLeft - b.t.principalLeft)[0];
+    tips.push({
+      tone: "forest",
+      title: "Хүү ижил байна",
+      text: `Хүү ижил тул хамгийн бага үлдэгдэлтэй «${small.l.lender}» (${fmtAmount(small.t.principalLeft)})-ийг эхлээд хаавал сар бүрийн ачаалал хурдан буурна.`,
+    });
+  }
+
+  // 2. Very high rates
+  withRate.filter((r) => r.rate >= 24).forEach((r) => {
+    tips.push({
+      tone: "wine",
+      title: "Хүү өндөр байна",
+      text: `«${r.l.lender}» жилийн ${r.rate.toFixed(1)}% байна. Хямд хүүтэй банкны зээлээр дарж солих (refinance) боломж байгаа эсэхийг лавла.`,
+    });
+  });
+
+  // 3. Remaining interest cost
+  const interestLeft = active
+    .filter((r) => r.t.upcomingTotal !== null)
+    .reduce((sum, r) => sum + Math.max(0, r.t.upcomingTotal - r.t.principalLeft), 0);
+  if (interestLeft > 0) {
+    tips.push({
+      tone: "ochre",
+      title: "Үлдсэн хүүгийн зардал",
+      text: `Хуваарийн дагуу бүгдийг төлбөл дахиад ойролцоогоор ${fmtAmount(interestLeft)} хүү төлнө. Урьдчилж төлөх бүр үүнийг бууруулна.`,
+    });
+  }
+
+  // 4. Overdue installments this month
+  const occ = getOccurrencesForMonth(entries, todayD.getFullYear(), todayD.getMonth());
+  active.forEach((r) => {
+    if (!r.entry) return;
+    const late = occ.filter((o) => o.entry.id === r.entry.id && o.day < todayD.getDate() && !o.isPaid);
+    if (late.length > 0) {
+      tips.push({
+        tone: "wine",
+        title: "Хугацаа хэтэрсэн төлбөр",
+        text: `«${r.l.lender}» — энэ сарын ${late.length} төлөлт төлөгдөөгүй байна (${fmtAmount(late.length * r.entry.amount)}). Хоцролтын торгууль нэмэгдэхээс өмнө төл. Төлсөн бол хуанли дээр ✓ тэмдэглээрэй.`,
+      });
+    }
+  });
+
+  // 5. Unspent loan money vs. a costly loan
+  rows.forEach((r) => {
+    const spent = (r.l.expenses || []).reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+    const unspent = r.l.principal - spent;
+    if (spent > 0 && unspent > r.l.principal * 0.1 && r.rate !== null && r.rate >= 12) {
+      tips.push({
+        tone: "ochre",
+        title: "Зарцуулаагүй мөнгө байна",
+        text: `«${r.l.lender}»-ээс авсан ${fmtAmount(unspent)} зарцуулагдаагүй байна. Хүүтэй мөнгийг ашиглахгүй хадгалах нь зардал — шаардлагагүй бол зээлдээ буцааж төлөх нь хүүг хэмнэнэ.`,
+      });
+    }
+  });
+
+  // 6. Missing info
+  const missing = rows.filter((r) => r.rate === null || !r.l.entryId);
+  if (missing.length > 0) {
+    tips.push({
+      tone: "ochre",
+      title: "Мэдээлэл дутуу",
+      text: `${missing.map((r) => "«" + r.l.lender + "»").join(", ")} — хүү эсвэл төлбөр холбоогүй байна. Нөхвөл зөвлөмж илүү нарийн болно.`,
+    });
+  }
+
+  // 7. Always: check early-repayment terms
+  tips.push({
+    tone: "ink",
+    title: "Урьдчилж төлөхөөс өмнө",
+    text: "Банкны гэрээнд хугацаанаас өмнө төлөх шимтгэл/торгууль байдаг эсэхийг шалга. Мөн урьдчилж төлсөн дүн нь үндсэн зээлд очих эсэх, сарын төлбөр буурах уу хугацаа богиносох уу гэдгийг банкнаас асуу.",
+  });
+  return tips;
+}
+
 function LoansSection({ entries, onBack }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
@@ -1312,6 +1418,28 @@ function LoansSection({ entries, onBack }) {
           ))}
         </div>
       )}
+
+      {loans.length > 0 && (() => {
+        const tips = buildLoanAdvice(loans, entries);
+        if (tips.length === 0) return null;
+        const toneColor = { forest: COLORS.forest, wine: COLORS.wine, ochre: COLORS.ochre, ink: COLORS.inkSoft };
+        return (
+          <div className="rounded-2xl p-4 my-3" style={card}>
+            <p className="text-sm font-medium mb-2">Зөвлөмж</p>
+            <div className="space-y-2.5">
+              {tips.map((tp, i) => (
+                <div key={i} className="pl-3" style={{ borderLeft: `3px solid ${toneColor[tp.tone]}` }}>
+                  <p className="text-xs font-medium" style={{ color: toneColor[tp.tone] }}>{tp.title}</p>
+                  <p className="text-xs" style={{ color: COLORS.ink }}>{tp.text}</p>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>
+              Таны оруулсан мэдээлэлд суурилсан ерөнхий зөвлөмж бөгөөд санхүүгийн албан ёсны зөвлөгөө биш.
+            </p>
+          </div>
+        );
+      })()}
 
       {loaded && loans.length === 0 && (
         <p className="text-sm text-center py-10" style={{ color: COLORS.inkSoft }}>
