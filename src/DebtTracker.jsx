@@ -72,6 +72,8 @@ function genId() {
 //  - "once": a single dueDate
 //  - "monthly": repeats every month forever on dueDay
 //  - "custom": a fixed list of specific dates (e.g. a 4-payment installment)
+const WEEKDAY_NAMES = ["Ням", "Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба"];
+
 function getScheduleType(entry) {
   if (entry.scheduleType) return entry.scheduleType;
   return entry.isRecurring ? "monthly" : "once";
@@ -80,6 +82,7 @@ function getScheduleType(entry) {
 function scheduleLabel(entry) {
   const schedule = getScheduleType(entry);
   if (schedule === "monthly") return "сар бүр";
+  if (schedule === "weekly") return `7 хоног бүр ${WEEKDAY_NAMES[entry.weekday ?? 0]}`;
   if (schedule === "custom") {
     const total = (entry.customDates || []).length;
     const paid = (entry.paidDates || []).length;
@@ -150,6 +153,14 @@ function getOccurrencesForMonth(entries, year, month) {
         occKey: mKey,
         isPaid: (e.paidMonths || []).includes(mKey),
       });
+    } else if (schedule === "weekly") {
+      for (let d = 1; d <= numDays; d++) {
+        const dt = new Date(year, month, d);
+        if (dt.getDay() === (e.weekday ?? 0)) {
+          const ds = formatDateInput(dt);
+          occ.push({ entry: e, day: d, occKey: ds, isPaid: (e.paidDates || []).includes(ds) });
+        }
+      }
     } else if (schedule === "custom") {
       (e.customDates || []).forEach((ds) => {
         const d = new Date(ds + "T00:00:00");
@@ -187,6 +198,11 @@ function nextDueDate(entry, fromDate) {
     const ny = m === 11 ? y + 1 : y;
     const numDaysNext = daysInMonth(ny, nm);
     return new Date(ny, nm, Math.min(entry.dueDay, numDaysNext));
+  }
+  if (schedule === "weekly") {
+    const base = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+    const diff = ((entry.weekday ?? 0) - base.getDay() + 7) % 7;
+    return new Date(base.getFullYear(), base.getMonth(), base.getDate() + diff);
   }
   if (schedule === "custom") {
     const paidSet = new Set(entry.paidDates || []);
@@ -320,6 +336,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
   const [type, setType] = useState(initial?.type || "owe");
   const [amount, setAmount] = useState(initial?.amount ? String(initial.amount) : "");
   const [scheduleType, setScheduleType] = useState(getScheduleType(initial || {}) || "once");
+  const [weekday, setWeekday] = useState(initial?.weekday ?? 0);
   const [dueDay, setDueDay] = useState(initial?.dueDay ? String(initial.dueDay) : "1");
   const [dueDate, setDueDate] = useState(initial?.dueDate || defaultDate || "");
   const [customDates, setCustomDates] = useState(initial?.customDates || []);
@@ -397,6 +414,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
       scheduleType,
       isRecurring: scheduleType === "monthly",
       dueDay: scheduleType === "monthly" ? Number(dueDay) : null,
+      weekday: scheduleType === "weekly" ? weekday : null,
       dueDate: scheduleType === "once" ? dueDate : null,
       customDates: scheduleType === "custom" ? cleanedCustomDates : [],
       notes: notes.trim(),
@@ -491,7 +509,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
             <label className="text-xs block mb-1.5" style={{ color: COLORS.inkSoft }}>
               Хэрхэн давтагддаг вэ?
             </label>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               <button
                 onClick={() => setScheduleType("once")}
                 className="rounded-lg py-2 text-xs"
@@ -513,6 +531,17 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
                 }}
               >
                 <Repeat size={12} /> Сар бүр
+              </button>
+              <button
+                onClick={() => setScheduleType("weekly")}
+                className="rounded-lg py-2 text-xs flex items-center justify-center gap-1"
+                style={{
+                  background: scheduleType === "weekly" ? COLORS.wineSoft : COLORS.paper,
+                  color: scheduleType === "weekly" ? COLORS.wine : COLORS.inkSoft,
+                  border: `1px solid ${scheduleType === "weekly" ? COLORS.wine : COLORS.line}`,
+                }}
+              >
+                7 хоног
               </button>
               <button
                 onClick={() => setScheduleType("custom")}
@@ -541,6 +570,30 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
                 className="w-full rounded-lg px-3 py-2 text-sm outline-none"
                 style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }}
               />
+            </div>
+          )}
+
+          {scheduleType === "weekly" && (
+            <div>
+              <label className="text-xs block mb-1.5" style={{ color: COLORS.inkSoft }}>
+                7 хоногийн аль гаригт вэ?
+              </label>
+              <div className="grid grid-cols-7 gap-1">
+                {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setWeekday(d)}
+                    className="rounded-lg py-2 text-xs"
+                    style={{
+                      background: weekday === d ? COLORS.ink : COLORS.paper,
+                      color: weekday === d ? COLORS.cream : COLORS.inkSoft,
+                      border: `1px solid ${weekday === d ? COLORS.ink : COLORS.line}`,
+                    }}
+                  >
+                    {WEEKDAY_NAMES[d].slice(0, 2)}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -1711,7 +1764,7 @@ export default function DebtTracker() {
           else set.add(occ.occKey);
           return { ...e, paidMonths: Array.from(set) };
         }
-        if (schedule === "custom") {
+        if (schedule === "custom" || schedule === "weekly") {
           const set = new Set(e.paidDates || []);
           if (set.has(occ.occKey)) set.delete(occ.occKey);
           else set.add(occ.occKey);
@@ -2175,6 +2228,7 @@ export default function DebtTracker() {
                           >
                             {fmtAmount(e.amount)}
                             {e.isRecurring ? " · сар бүр" : ""}
+                            {getScheduleType(e) === "weekly" ? ` · ${scheduleLabel(e)}` : ""}
                             {scheduleLabel(e) && getScheduleType(e) === "custom" ? ` · ${scheduleLabel(e)}` : ""}
                           </p>
                           {loanSummary(e) && (
