@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 11, date: "2026-12-03", title: "Өдөр бүрийн төлбөр", text: "Өдөр бүр төлдөг зээл, төлбөрийг нэмж болно. Эхлэх болон дуусах өдрөө сонгоно." },
   { id: 10, date: "2026-12-03", title: "Зээлийн зөвлөмж", text: "Зээлийн хуудас дээр аль зээлийг түрүүлж төлөх, хүү өндөр зээл, үлдсэн хүүгийн зардал, хугацаа хэтэрсэн төлбөр зэрэг зөвлөмж гарна." },
   { id: 9, date: "2026-12-03", title: "Зээлийн хугацаа, хүү, хүүтэйгээ нийт төлөх дүн", text: "Зээл бүрт хугацаа (сар), хүү (сарын/жилийн), өмнө төлсөн дүнг оруулна. Нийт хэдийг хүүтэйгээ төлөх, үлдсэн төлөлт хэд болохыг харуулна." },
   { id: 8, date: "2026-12-03", title: "Зээл бүртгэх хэсэг", text: "Нүүр хуудасны банкны дүрстэй товчоор орно. Авсан зээл, төлсөн, үлдэгдэл, мөн зээлийн мөнгийг юунд зарцуулсан бүртгэлтэй." },
@@ -135,6 +136,7 @@ function getScheduleType(entry) {
 function scheduleLabel(entry) {
   const schedule = getScheduleType(entry);
   if (schedule === "monthly") return entry.endDate ? `сар бүр · ${entry.endDate} хүртэл` : "сар бүр";
+  if (schedule === "daily") return `өдөр бүр${entry.startDate ? ` · ${entry.startDate}-с` : ""}${entry.endDate ? ` · ${entry.endDate} хүртэл` : ""}`;
   if (schedule === "weekly") return `7 хоног бүр ${WEEKDAY_NAMES[entry.weekday ?? 0]}${entry.endDate ? ` · ${entry.endDate} хүртэл` : ""}`;
   if (schedule === "custom") {
     const total = (entry.customDates || []).length;
@@ -207,6 +209,13 @@ function getOccurrencesForMonth(entries, year, month) {
         occKey: mKey,
         isPaid: (e.paidMonths || []).includes(mKey),
       });
+    } else if (schedule === "daily") {
+      for (let d = 1; d <= numDays; d++) {
+        const ds = formatDateInput(new Date(year, month, d));
+        if (e.startDate && ds < e.startDate) continue;
+        if (e.endDate && ds > e.endDate) continue;
+        occ.push({ entry: e, day: d, occKey: ds, isPaid: (e.paidDates || []).includes(ds) });
+      }
     } else if (schedule === "weekly") {
       for (let d = 1; d <= numDays; d++) {
         const dt = new Date(year, month, d);
@@ -259,6 +268,16 @@ function nextDueDateRaw(entry, fromDate) {
     const ny = m === 11 ? y + 1 : y;
     const numDaysNext = daysInMonth(ny, nm);
     return new Date(ny, nm, Math.min(entry.dueDay, numDaysNext));
+  }
+  if (schedule === "daily") {
+    let base = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+    if (entry.startDate && formatDateInput(base) < entry.startDate) base = new Date(entry.startDate + "T00:00:00");
+    const paid = new Set(entry.paidDates || []);
+    for (let i = 0; i < 400; i++) {
+      const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+      if (!paid.has(formatDateInput(dt))) return dt;
+    }
+    return base;
   }
   if (schedule === "weekly") {
     const base = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
@@ -398,6 +417,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
   const [amount, setAmount] = useState(initial?.amount ? String(initial.amount) : "");
   const [scheduleType, setScheduleType] = useState(getScheduleType(initial || {}) || "once");
   const [endDate, setEndDate] = useState(initial?.endDate || "");
+  const [startDate, setStartDate] = useState(initial?.startDate || defaultDate || formatDateInput(new Date()));
   const [weekday, setWeekday] = useState(initial?.weekday ?? 0);
   const [dueDay, setDueDay] = useState(initial?.dueDay ? String(initial.dueDay) : "1");
   const [dueDate, setDueDate] = useState(initial?.dueDate || defaultDate || "");
@@ -477,7 +497,8 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
       isRecurring: scheduleType === "monthly",
       dueDay: scheduleType === "monthly" ? Number(dueDay) : null,
       weekday: scheduleType === "weekly" ? weekday : null,
-      endDate: (scheduleType === "monthly" || scheduleType === "weekly") && endDate ? endDate : null,
+      startDate: scheduleType === "daily" ? startDate : null,
+      endDate: (scheduleType === "monthly" || scheduleType === "weekly" || scheduleType === "daily") && endDate ? endDate : null,
       dueDate: scheduleType === "once" ? dueDate : null,
       customDates: scheduleType === "custom" ? cleanedCustomDates : [],
       notes: notes.trim(),
@@ -571,7 +592,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
             <label className="text-xs block mb-1.5" style={{ color: COLORS.inkSoft }}>
               Хэрхэн давтагддаг вэ?
             </label>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 onClick={() => setScheduleType("once")}
                 className="rounded-lg py-2 text-xs"
@@ -593,6 +614,17 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
                 }}
               >
                 <Repeat size={12} /> Сар бүр
+              </button>
+              <button
+                onClick={() => setScheduleType("daily")}
+                className="rounded-lg py-2 text-xs flex items-center justify-center gap-1"
+                style={{
+                  background: scheduleType === "daily" ? COLORS.ochreSoft : COLORS.paper,
+                  color: scheduleType === "daily" ? COLORS.ochre : COLORS.inkSoft,
+                  border: `1px solid ${scheduleType === "daily" ? COLORS.ochre : COLORS.line}`,
+                }}
+              >
+                Өдөр бүр
               </button>
               <button
                 onClick={() => setScheduleType("weekly")}
@@ -635,7 +667,7 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
             </div>
           )}
 
-          {(scheduleType === "monthly" || scheduleType === "weekly") && (
+          {(scheduleType === "monthly" || scheduleType === "weekly" || scheduleType === "daily") && (
             <div>
               <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
                 Дуусах өдөр (заавал биш)
@@ -654,6 +686,24 @@ function EntryModal({ initial, defaultDate, onSave, onClose }) {
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {scheduleType === "daily" && (
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>
+                Эхлэх өдөр
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+                style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }}
+              />
+              <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
+                Өдөр бүр төлөх дүнгээ дээр оруулна. Өдөр бүрийг хуанли дээр ✓ гэж тэмдэглэнэ.
+              </p>
             </div>
           )}
 
@@ -1152,6 +1202,14 @@ function loanRepayment(loan, entry) {
       m++;
       if (m > 11) { m = 0; y++; }
     }
+  } else if (sched === "daily" && entry.endDate) {
+    const end = new Date(entry.endDate + "T00:00:00");
+    const paid = new Set(entry.paidDates || []);
+    count = 0;
+    for (let d = new Date(monthStart); d <= end; d.setDate(d.getDate() + 1)) {
+      const ds = formatDateInput(d);
+      if ((!entry.startDate || ds >= entry.startDate) && !paid.has(ds)) count++;
+    }
   } else if (sched === "weekly" && entry.endDate) {
     const end = new Date(entry.endDate + "T00:00:00");
     const paid = new Set(entry.paidDates || []);
@@ -1172,7 +1230,7 @@ function loanRepayment(loan, entry) {
 // Rough estimate of what has already been paid: every installment due between the loan date and today.
 function estimatePastPayments(startStr, entry, toEnd = false) {
   if (!entry || !startStr) return null;
-  if (toEnd && (getScheduleType(entry) === "monthly" || getScheduleType(entry) === "weekly") && !entry.endDate) return null;
+  if (toEnd && (["monthly", "weekly", "daily"].includes(getScheduleType(entry))) && !entry.endDate) return null;
   const amt = Number(entry.amount) || 0;
   const sched = getScheduleType(entry);
   const start = new Date(startStr + "T00:00:00");
@@ -1189,6 +1247,10 @@ function estimatePastPayments(startStr, entry, toEnd = false) {
       if (dt >= start && dt <= last) count++;
       m++;
       if (m > 11) { m = 0; y++; }
+    }
+  } else if (sched === "daily") {
+    for (let d = new Date(start); d <= last; d.setDate(d.getDate() + 1)) {
+      if (!entry.startDate || formatDateInput(d) >= entry.startDate) count++;
     }
   } else if (sched === "weekly") {
     for (let d = new Date(start); d <= last; d.setDate(d.getDate() + 1)) if (d.getDay() === (entry.weekday ?? 0)) count++;
@@ -2411,7 +2473,7 @@ export default function DebtTracker() {
           else set.add(occ.occKey);
           return { ...e, paidMonths: Array.from(set) };
         }
-        if (schedule === "custom" || schedule === "weekly") {
+        if (schedule === "custom" || schedule === "weekly" || schedule === "daily") {
           const set = new Set(e.paidDates || []);
           if (set.has(occ.occKey)) set.delete(occ.occKey);
           else set.add(occ.occKey);
@@ -2903,7 +2965,7 @@ export default function DebtTracker() {
                           >
                             {fmtAmount(e.amount)}
                             {e.isRecurring ? ` · ${scheduleLabel(e)}` : ""}
-                            {getScheduleType(e) === "weekly" ? ` · ${scheduleLabel(e)}` : ""}
+                            {getScheduleType(e) === "weekly" || getScheduleType(e) === "daily" ? ` · ${scheduleLabel(e)}` : ""}
                             {scheduleLabel(e) && getScheduleType(e) === "custom" ? ` · ${scheduleLabel(e)}` : ""}
                           </p>
                           {loanSummary(e) && (
