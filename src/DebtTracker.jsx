@@ -1171,6 +1171,8 @@ function LoansSection({ entries, onBack }) {
       entryId: form.entryId || "",
       purpose: form.purpose.trim(),
       prePaid: Number(form.prePaid) || 0,
+      interestRate: form.interestRate === "" || form.interestRate == null ? "" : Number(form.interestRate) || 0,
+      interestUnit: form.interestUnit || "month",
       expenses: form.expenses || [],
     };
     setLoans((prev) => (prev.some((l) => l.id === loan.id) ? prev.map((l) => (l.id === loan.id ? loan : l)) : [...prev, loan]));
@@ -1199,7 +1201,7 @@ function LoansSection({ entries, onBack }) {
           <ArrowLeft size={16} /> Буцах
         </button>
         <button
-          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", prePaid: "", expenses: [] })}
+          onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", prePaid: "", interestRate: "", interestUnit: "month", expenses: [] })}
           className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5"
           style={{ background: COLORS.ink, color: COLORS.cream }}
         >
@@ -1244,10 +1246,11 @@ function LoansSection({ entries, onBack }) {
                   <p className="font-medium truncate">{l.lender}</p>
                   <p className="text-xs" style={{ color: COLORS.inkSoft }}>
                     {l.date} · {l.purpose || "зориулалт оруулаагүй"}
+                    {l.interestRate !== "" && l.interestRate != null ? ` · хүү ${l.interestRate}% (${l.interestUnit === "year" ? "жилийн" : "сарын"})` : ""}
                   </p>
                 </div>
                 <div className="flex gap-2 shrink-0" style={{ color: COLORS.inkSoft }}>
-                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal), prePaid: l.prePaid ? String(l.prePaid) : "" })}><Pencil size={14} /></button>
+                  <button aria-label="Засах" onClick={() => setForm({ ...l, principal: String(l.principal), prePaid: l.prePaid ? String(l.prePaid) : "", interestRate: l.interestRate === "" || l.interestRate == null ? "" : String(l.interestRate), interestUnit: l.interestUnit || "month" })}><Pencil size={14} /></button>
                   <button
                     aria-label="Устгах"
                     onClick={() => window.confirm("Энэ зээлийг устгах уу?") && setLoans((p) => p.filter((x) => x.id !== l.id))}
@@ -1259,6 +1262,7 @@ function LoansSection({ entries, onBack }) {
 
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm mt-3" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
                 <span style={{ color: COLORS.inkSoft }}>Авсан</span><span className="text-right">{fmtAmount(l.principal)}</span>
+                {t.total !== null && t.total > l.principal && (<><span style={{ color: COLORS.inkSoft }}>Хүүд төлөх</span><span className="text-right">{fmtAmount(t.total - l.principal)}</span></>)}
                 {t.total !== null && (<><span style={{ color: COLORS.inkSoft }}>Нийт төлөх</span><span className="text-right">{fmtAmount(t.total)}</span></>)}
                 {l.prePaid > 0 && (<><span style={{ color: COLORS.inkSoft }}>Өмнө төлсөн</span><span className="text-right">{fmtAmount(l.prePaid)}</span></>)}
                 <span style={{ color: COLORS.inkSoft }}>Төлсөн нийт</span><span className="text-right">{fmtAmount(t.paid)}</span>
@@ -1324,6 +1328,16 @@ function LoansSection({ entries, onBack }) {
               <div className="flex-1">
                 <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Авсан огноо</label>
                 <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Зээлийн хүү (%, заавал биш)</label>
+              <div className="flex gap-2">
+                <input value={form.interestRate} onChange={(e) => setForm({ ...form, interestRate: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" placeholder="жишээ: 1.8" className="flex-1 rounded-lg px-3 py-2 text-sm outline-none" style={input} />
+                <select value={form.interestUnit || "month"} onChange={(e) => setForm({ ...form, interestUnit: e.target.value })} className="rounded-lg px-2 py-2 text-sm outline-none" style={input}>
+                  <option value="month">сарын</option>
+                  <option value="year">жилийн</option>
+                </select>
               </div>
             </div>
             <div>
