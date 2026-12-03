@@ -1403,7 +1403,7 @@ function LoansSection({ entries, onBack }) {
   const totals = loans.map((l) => loanRepayment(l, entryWithTerm(l, entries.find((e) => e.id === l.entryId))));
 
   return (
-    <div className="min-h-screen p-4 max-w-2xl mx-auto" style={{ background: COLORS.paper, color: COLORS.ink }}>
+    <div className="min-h-screen max-w-5xl mx-auto px-4 py-6 md:py-10" style={{ background: COLORS.paper, color: COLORS.ink }}>
       <div className="flex items-center justify-between mb-4">
         <button onClick={onBack} className="text-sm flex items-center gap-1" style={{ color: COLORS.inkSoft }}>
           <ArrowLeft size={16} /> Буцах
@@ -1462,7 +1462,7 @@ function LoansSection({ entries, onBack }) {
         </p>
       )}
 
-      <div className="space-y-3 mt-3">
+      <div className="grid md:grid-cols-2 gap-3 items-start mt-3">
         {loans.map((l, i) => {
           const t = totals[i];
           const entry = entryWithTerm(l, entries.find((e) => e.id === l.entryId));
