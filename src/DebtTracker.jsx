@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 12, date: "2026-12-07", title: "Зээлийн урьдчилсан төлөлт", text: "Зээл дээр хуваарьт төлбөрөөс илүү төлсөн дүнг огноотойгоор бүртгэнэ. Үлдэгдэл зээлээс шууд хасагдана." },
   { id: 11, date: "2026-12-03", title: "Өдөр бүрийн төлбөр", text: "Өдөр бүр төлдөг зээл, төлбөрийг нэмж болно. Эхлэх болон дуусах өдрөө сонгоно." },
   { id: 10, date: "2026-12-03", title: "Зээлийн зөвлөмж", text: "Зээлийн хуудас дээр аль зээлийг түрүүлж төлөх, хүү өндөр зээл, үлдсэн хүүгийн зардал, хугацаа хэтэрсэн төлбөр зэрэг зөвлөмж гарна." },
   { id: 9, date: "2026-12-03", title: "Зээлийн хугацаа, хүү, хүүтэйгээ нийт төлөх дүн", text: "Зээл бүрт хугацаа (сар), хүү (сарын/жилийн), өмнө төлсөн дүнг оруулна. Нийт хэдийг хүүтэйгээ төлөх, үлдсэн төлөлт хэд болохыг харуулна." },
@@ -1179,7 +1180,8 @@ function fmtSavings(n) {
 //  - upcoming = installments still to pay (this month onward, not ticked yet) x installment amount
 function loanRepayment(loan, entry) {
   const principal = Number(loan.principal) || 0;
-  const principalPaid = Math.min(principal, Number(loan.prePaid) || 0);
+  const prepaid = (loan.prepayments || []).reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+  const principalPaid = Math.min(principal, (Number(loan.prePaid) || 0) + prepaid);
   const principalLeft = Math.max(0, principal - principalPaid);
   const out = { principalPaid, principalLeft, upcomingCount: null, upcomingTotal: null, linked: !!entry };
   if (!entry) return out;
@@ -1397,6 +1399,8 @@ function LoansSection({ entries, onBack }) {
   const [error, setError] = useState("");
   const [expenseFor, setExpenseFor] = useState(null); // loan id
   const [showAllTips, setShowAllTips] = useState(false);
+  const [prepayFor, setPrepayFor] = useState(null); // loan id
+  const [prep, setPrep] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
   const [exp, setExp] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
 
   useEffect(() => {
@@ -1448,6 +1452,7 @@ function LoansSection({ entries, onBack }) {
       interestRate: form.interestRate === "" || form.interestRate == null ? "" : Number(form.interestRate) || 0,
       interestUnit: form.interestUnit || "month",
       expenses: form.expenses || [],
+      prepayments: form.prepayments || [],
     };
     setLoans((prev) => (prev.some((l) => l.id === loan.id) ? prev.map((l) => (l.id === loan.id ? loan : l)) : [...prev, loan]));
     setForm(null);
@@ -1459,6 +1464,18 @@ function LoansSection({ entries, onBack }) {
     const item = { id: genId(), amount: amt, note: exp.note.trim() || "Зарцуулалт", date: exp.date };
     setLoans((prev) => prev.map((l) => (l.id === loanId ? { ...l, expenses: [item, ...(l.expenses || [])] } : l)));
     setExp({ amount: "", note: "", date: formatDateInput(new Date()) });
+  }
+
+  function addPrepayment(loanId) {
+    const amt = Number(prep.amount);
+    if (!amt || amt <= 0) return;
+    const item = { id: genId(), amount: amt, note: prep.note.trim() || "Урьдчилсан төлөлт", date: prep.date };
+    setLoans((prev) => prev.map((l) => (l.id === loanId ? { ...l, prepayments: [item, ...(l.prepayments || [])] } : l)));
+    setPrep({ amount: "", note: "", date: formatDateInput(new Date()) });
+  }
+
+  function removePrepayment(loanId, id) {
+    setLoans((prev) => prev.map((l) => (l.id === loanId ? { ...l, prepayments: (l.prepayments || []).filter((x) => x.id !== id) } : l)));
   }
 
   function removeExpense(loanId, id) {
@@ -1563,7 +1580,7 @@ function LoansSection({ entries, onBack }) {
 
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm mt-3" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
                 <span style={{ color: COLORS.inkSoft }}>Зээлийн дүн</span><span className="text-right">{fmtAmount(l.principal)}</span>
-                <span style={{ color: COLORS.inkSoft }}>Төлсөн дүн</span><span className="text-right">{fmtAmount(t.principalPaid)}</span>
+                <span style={{ color: COLORS.inkSoft }}>Төлсөн дүн{(l.prepayments || []).length > 0 ? " (урьдчилсан орсон)" : ""}</span><span className="text-right">{fmtAmount(t.principalPaid)}</span>
                 <span className="font-semibold">Үлдэгдэл зээл</span><span className="text-right font-semibold">{fmtAmount(t.principalLeft)}</span>
                 {(() => {
                   const all = estimatePastPayments(l.date, entry, true);
@@ -1596,6 +1613,39 @@ function LoansSection({ entries, onBack }) {
                   : "Төлөлт холбоогүй — засаад хуанлийн төлбөрөө сонгоно уу."}
                 {entry && t.upcomingCount === null && " · Дуусах өдөргүй тул үлдсэн төлөлтийн тоог тооцож чадсангүй."}
               </p>
+
+              <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${COLORS.line}` }}>
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">Урьдчилсан төлөлт</p>
+                  <p className="text-xs" style={{ fontFamily: "'IBM Plex Mono', monospace", color: COLORS.inkSoft }}>
+                    {fmtAmount((l.prepayments || []).reduce((a, x) => a + (Number(x.amount) || 0), 0))} нийт
+                  </p>
+                </div>
+                {(l.prepayments || []).map((x) => (
+                  <div key={x.id} className="flex items-center justify-between text-xs py-1">
+                    <span className="truncate">{x.date} · {x.note}</span>
+                    <span className="flex items-center gap-2 shrink-0" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+                      {fmtAmount(x.amount)}
+                      <button aria-label="Устгах" onClick={() => removePrepayment(l.id, x.id)} style={{ color: COLORS.inkSoft }}><X size={12} /></button>
+                    </span>
+                  </div>
+                ))}
+                {prepayFor === l.id ? (
+                  <div className="flex gap-1.5 mt-2">
+                    <input type="date" value={prep.date} onChange={(e) => setPrep({ ...prep, date: e.target.value })} className="w-32 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <input value={prep.note} onChange={(e) => setPrep({ ...prep, note: e.target.value })} placeholder="тайлбар" className="flex-1 min-w-0 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <MoneyInput value={prep.amount} onChange={(v) => setPrep({ ...prep, amount: v })} placeholder="дүн" className="w-24 rounded-lg px-2 py-1.5 text-xs outline-none" style={input} />
+                    <button onClick={() => addPrepayment(l.id)} className="rounded-lg px-2.5 text-xs" style={{ background: COLORS.ink, color: COLORS.cream }}>+</button>
+                  </div>
+                ) : (
+                  <button onClick={() => setPrepayFor(l.id)} className="text-xs flex items-center gap-1 mt-2" style={{ color: COLORS.inkSoft }}>
+                    <Plus size={12} /> Урьдчилсан төлөлт нэмэх
+                  </button>
+                )}
+                <p className="text-xs mt-1.5" style={{ color: COLORS.inkSoft }}>
+                  Хуваарьт төлбөрөөс илүү төлсөн дүн. Үлдэгдэл зээлээс шууд хасагдана.
+                </p>
+              </div>
 
               <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${COLORS.line}` }}>
                 <div className="flex items-center justify-between">
