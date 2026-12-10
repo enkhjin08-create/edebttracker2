@@ -105,7 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
-  { id: 13, date: "2026-12-10", title: "Зээл хаах", text: "Зээлээ төлж дуусахад \"Зээл хаах\" товч дарвал баяр хүргэнэ. Хаасан зээл тусдаа жагсаалтад хадгалагдаж, нийт дүн болон зөвлөмжид орохгүй." },
+  { id: 13, date: "2026-12-10", title: "Зээл хаах", text: "Зээлээ төлж дуусахад \"Зээл хаах\" товч дарвал баяр хүргэнэ. Хаасан зээлийн үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна. Хаасан зээл тусдаа жагсаалтад хадгалагдана." },
   { id: 12, date: "2026-12-07", title: "Зээлийн урьдчилсан төлөлт", text: "Зээл дээр хуваарьт төлбөрөөс илүү төлсөн дүнг огноотойгоор бүртгэнэ. Үлдэгдэл зээлээс шууд хасагдана." },
   { id: 11, date: "2026-12-03", title: "Өдөр бүрийн төлбөр", text: "Өдөр бүр төлдөг зээл, төлбөрийг нэмж болно. Эхлэх болон дуусах өдрөө сонгоно." },
   { id: 10, date: "2026-12-03", title: "Зээлийн зөвлөмж", text: "Зээлийн хуудас дээр аль зээлийг түрүүлж төлөх, хүү өндөр зээл, үлдсэн хүүгийн зардал, хугацаа хэтэрсэн төлбөр зэрэг зөвлөмж гарна." },
@@ -1181,6 +1181,7 @@ function fmtSavings(n) {
 //  - upcoming = installments still to pay (this month onward, not ticked yet) x installment amount
 function loanRepayment(loan, entry) {
   const principal = Number(loan.principal) || 0;
+  if (loan.closed) return { principalPaid: principal, principalLeft: 0, upcomingCount: 0, upcomingTotal: 0, linked: !!entry };
   const prepaid = (loan.prepayments || []).reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
   const principalPaid = Math.min(principal, (Number(loan.prePaid) || 0) + prepaid);
   const principalLeft = Math.max(0, principal - principalPaid);
@@ -1390,7 +1391,7 @@ function buildLoanAdvice(loans, entries) {
   return tips;
 }
 
-function LoansSection({ entries, onBack }) {
+function LoansSection({ entries, onBack, onUpdateEntry }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
   const [loans, setLoans] = useState(emptyRef.current);
@@ -1470,14 +1471,28 @@ function LoansSection({ entries, onBack }) {
   }
 
   function closeLoan(loan) {
-    if (!window.confirm(`«${loan.lender}» зээлийг хаах уу? Хаасан зээл нь тусдаа жагсаалтад шилжинэ.`)) return;
+    if (!window.confirm(`«${loan.lender}» зээлийг хаах уу? Үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна.`)) return;
     const closedDate = formatDateInput(new Date());
-    setLoans((prev) => prev.map((l) => (l.id === loan.id ? { ...l, closed: true, closedDate } : l)));
+    const entry = entries.find((e) => e.id === loan.entryId);
+    let backup = null;
+    if (entry && onUpdateEntry) {
+      const sched = getScheduleType(entry);
+      if (sched === "custom") {
+        backup = { customDates: entry.customDates || [] };
+        onUpdateEntry(entry.id, { customDates: (entry.customDates || []).filter((d) => d <= closedDate) });
+      } else if (sched === "monthly" || sched === "weekly" || sched === "daily") {
+        backup = { endDate: entry.endDate || null };
+        if (!entry.endDate || entry.endDate > closedDate) onUpdateEntry(entry.id, { endDate: closedDate });
+      }
+    }
+    setLoans((prev) => prev.map((l) => (l.id === loan.id ? { ...l, closed: true, closedDate, entryBackup: backup } : l)));
     setCelebrate({ ...loan, closed: true, closedDate });
   }
 
   function reopenLoan(id) {
-    setLoans((prev) => prev.map((l) => (l.id === id ? { ...l, closed: false, closedDate: "" } : l)));
+    const loan = loans.find((l) => l.id === id);
+    if (loan && loan.entryBackup && loan.entryId && onUpdateEntry) onUpdateEntry(loan.entryId, loan.entryBackup);
+    setLoans((prev) => prev.map((l) => (l.id === id ? { ...l, closed: false, closedDate: "", entryBackup: null } : l)));
   }
 
   function addPrepayment(loanId) {
@@ -1725,6 +1740,7 @@ function LoansSection({ entries, onBack }) {
                     </div>
                     <span className="text-xs rounded-full px-2 py-0.5 shrink-0" style={{ background: COLORS.forestSoft, color: COLORS.forest }}>Хаагдсан</span>
                   </div>
+                  <p className="text-xs mt-1" style={{ color: COLORS.inkSoft, fontFamily: "'IBM Plex Mono', monospace" }}>Үлдэгдэл: {fmtAmount(0)}</p>
                   <button onClick={() => reopenLoan(l.id)} className="text-xs mt-2" style={{ color: COLORS.inkSoft }}>
                     Дахин нээх
                   </button>
@@ -2692,7 +2708,13 @@ export default function DebtTracker() {
   if (!user) return <AuthScreen />;
 
   if (view === "loans") {
-    return <LoansSection entries={entries} onBack={() => setView("debts")} />;
+    return (
+      <LoansSection
+        entries={entries}
+        onBack={() => setView("debts")}
+        onUpdateEntry={(id, patch) => setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)))}
+      />
+    );
   }
 
   if (view === "admin" && isAdmin) {
