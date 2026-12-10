@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 13, date: "2026-12-10", title: "Зээл хаах", text: "Зээлээ төлж дуусахад \"Зээл хаах\" товч дарвал баяр хүргэнэ. Хаасан зээл тусдаа жагсаалтад хадгалагдаж, нийт дүн болон зөвлөмжид орохгүй." },
   { id: 12, date: "2026-12-07", title: "Зээлийн урьдчилсан төлөлт", text: "Зээл дээр хуваарьт төлбөрөөс илүү төлсөн дүнг огноотойгоор бүртгэнэ. Үлдэгдэл зээлээс шууд хасагдана." },
   { id: 11, date: "2026-12-03", title: "Өдөр бүрийн төлбөр", text: "Өдөр бүр төлдөг зээл, төлбөрийг нэмж болно. Эхлэх болон дуусах өдрөө сонгоно." },
   { id: 10, date: "2026-12-03", title: "Зээлийн зөвлөмж", text: "Зээлийн хуудас дээр аль зээлийг түрүүлж төлөх, хүү өндөр зээл, үлдсэн хүүгийн зардал, хугацаа хэтэрсэн төлбөр зэрэг зөвлөмж гарна." },
@@ -1399,6 +1400,8 @@ function LoansSection({ entries, onBack }) {
   const [error, setError] = useState("");
   const [expenseFor, setExpenseFor] = useState(null); // loan id
   const [showAllTips, setShowAllTips] = useState(false);
+  const [celebrate, setCelebrate] = useState(null); // closed loan to celebrate
+  const [showClosed, setShowClosed] = useState(false);
   const [prepayFor, setPrepayFor] = useState(null); // loan id
   const [prep, setPrep] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
   const [exp, setExp] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
@@ -1466,6 +1469,17 @@ function LoansSection({ entries, onBack }) {
     setExp({ amount: "", note: "", date: formatDateInput(new Date()) });
   }
 
+  function closeLoan(loan) {
+    if (!window.confirm(`«${loan.lender}» зээлийг хаах уу? Хаасан зээл нь тусдаа жагсаалтад шилжинэ.`)) return;
+    const closedDate = formatDateInput(new Date());
+    setLoans((prev) => prev.map((l) => (l.id === loan.id ? { ...l, closed: true, closedDate } : l)));
+    setCelebrate({ ...loan, closed: true, closedDate });
+  }
+
+  function reopenLoan(id) {
+    setLoans((prev) => prev.map((l) => (l.id === id ? { ...l, closed: false, closedDate: "" } : l)));
+  }
+
   function addPrepayment(loanId) {
     const amt = Number(prep.amount);
     if (!amt || amt <= 0) return;
@@ -1484,6 +1498,9 @@ function LoansSection({ entries, onBack }) {
 
   const sum = (arr) => arr.reduce((s, x) => s + (Number(x) || 0), 0);
   const totals = loans.map((l) => loanRepayment(l, entryWithTerm(l, entries.find((e) => e.id === l.entryId))));
+  const openLoans = loans.filter((l) => !l.closed);
+  const closedLoans = loans.filter((l) => l.closed);
+  const openTotals = loans.map((l, i) => (l.closed ? null : totals[i])).filter(Boolean);
 
   return (
     <div className="min-h-screen max-w-5xl mx-auto px-4 py-6 md:py-10" style={{ background: COLORS.paper, color: COLORS.ink }}>
@@ -1502,12 +1519,12 @@ function LoansSection({ entries, onBack }) {
       <h1 className="text-xl font-semibold mb-1" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Миний зээлүүд</h1>
       {saveError && <p className="text-xs mb-2" style={{ color: COLORS.wine }}>Хадгалж чадсангүй. Сүлжээгээ шалгаарай.</p>}
 
-      {loans.length > 0 && (
+      {openLoans.length > 0 && (
         <div className="grid grid-cols-3 gap-2 my-3">
           {[
-            ["Авсан нийт", sum(loans.map((l) => l.principal))],
-            ["Төлсөн үндсэн", sum(totals.map((t) => t.principalPaid))],
-            ["Үлдэгдэл зээл", sum(totals.map((t) => t.principalLeft))],
+            ["Авсан нийт", sum(openLoans.map((l) => l.principal))],
+            ["Төлсөн үндсэн", sum(openTotals.map((t) => t.principalPaid))],
+            ["Үлдэгдэл зээл", sum(openTotals.map((t) => t.principalLeft))],
           ].map(([l, v]) => (
             <div key={l} className="rounded-xl p-3 text-center" style={card}>
               <div className="text-sm font-semibold" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{fmtAmount(v)}</div>
@@ -1518,7 +1535,7 @@ function LoansSection({ entries, onBack }) {
       )}
 
       {loans.length > 0 && (() => {
-        const tips = buildLoanAdvice(loans, entries);
+        const tips = buildLoanAdvice(openLoans, entries);
         if (tips.length === 0) return null;
         const toneColor = { forest: COLORS.forest, wine: COLORS.wine, ochre: COLORS.ochre, ink: COLORS.inkSoft };
         return (
@@ -1552,6 +1569,7 @@ function LoansSection({ entries, onBack }) {
 
       <div className="grid md:grid-cols-2 gap-3 items-start mt-3">
         {loans.map((l, i) => {
+          if (l.closed) return null;
           const t = totals[i];
           const entry = entryWithTerm(l, entries.find((e) => e.id === l.entryId));
           const spent = sum((l.expenses || []).map((x) => x.amount));
@@ -1676,10 +1694,95 @@ function LoansSection({ entries, onBack }) {
                   </button>
                 )}
               </div>
+
+              <button
+                onClick={() => closeLoan(l)}
+                className="w-full mt-3 rounded-xl py-2.5 text-sm font-medium"
+                style={{ background: COLORS.forestSoft, color: COLORS.forest, border: `1px solid ${COLORS.forest}` }}
+              >
+                ✓ Зээл хаах
+              </button>
             </div>
           );
         })}
       </div>
+
+      {closedLoans.length > 0 && (
+        <div className="mt-6">
+          <button onClick={() => setShowClosed((v) => !v)} className="text-sm font-medium flex items-center gap-1.5" style={{ color: COLORS.ink }}>
+            🎉 Хаасан зээлүүд ({closedLoans.length}) {showClosed ? "▲" : "▼"}
+          </button>
+          {showClosed && (
+            <div className="grid md:grid-cols-2 gap-3 mt-3">
+              {closedLoans.map((l) => (
+                <div key={l.id} className="rounded-2xl p-4" style={{ ...card, borderColor: COLORS.forest }}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">{l.lender}</p>
+                      <p className="text-xs" style={{ color: COLORS.inkSoft }}>
+                        {l.date} → {l.closedDate || "—"} · {fmtAmount(l.principal)}
+                      </p>
+                    </div>
+                    <span className="text-xs rounded-full px-2 py-0.5 shrink-0" style={{ background: COLORS.forestSoft, color: COLORS.forest }}>Хаагдсан</span>
+                  </div>
+                  <button onClick={() => reopenLoan(l.id)} className="text-xs mt-2" style={{ color: COLORS.inkSoft }}>
+                    Дахин нээх
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {celebrate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 overflow-hidden" style={{ background: "rgba(38,32,24,0.55)" }} onClick={() => setCelebrate(null)}>
+          <style>{`
+            @keyframes confettiFall { 0% { transform: translateY(-20vh) rotate(0deg); opacity: 1; } 100% { transform: translateY(110vh) rotate(720deg); opacity: 0.9; } }
+            @keyframes popIn { 0% { transform: scale(0.7); opacity: 0; } 70% { transform: scale(1.05); } 100% { transform: scale(1); opacity: 1; } }
+          `}</style>
+          {Array.from({ length: 36 }).map((_, i) => (
+            <span
+              key={i}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: `${(i * 97) % 100}%`,
+                width: 8 + (i % 3) * 3,
+                height: 12 + (i % 4) * 3,
+                borderRadius: 2,
+                background: [COLORS.wine, COLORS.forest, COLORS.ochre, COLORS.ink, "#E8B4B8", "#9CC5A1"][i % 6],
+                animation: `confettiFall ${2.6 + (i % 5) * 0.5}s linear ${(i % 9) * 0.18}s infinite`,
+              }}
+            />
+          ))}
+          <div className="relative rounded-3xl p-6 text-center max-w-sm w-full" style={{ background: COLORS.paper, animation: "popIn 0.45s ease-out" }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ fontSize: 56, lineHeight: 1 }}>🎉</div>
+            <h2 className="text-xl font-semibold mt-3" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Баяр хүргэе!</h2>
+            <p className="text-sm mt-2">
+              «{celebrate.lender}» зээлээ амжилттай төлж дууслаа. Зээлийн дарамтаас нэг алхам чөлөөлөгдлөө! 💪
+            </p>
+            <div className="rounded-xl p-3 mt-4 text-xs space-y-1" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, fontFamily: "'IBM Plex Mono', monospace" }}>
+              <div className="flex justify-between"><span style={{ color: COLORS.inkSoft }}>Авсан зээл</span><span>{fmtAmount(celebrate.principal)}</span></div>
+              <div className="flex justify-between">
+                <span style={{ color: COLORS.inkSoft }}>Зээлтэй явсан</span>
+                <span>
+                  {Math.max(0, Math.round((new Date(celebrate.closedDate) - new Date(celebrate.date)) / 86400000))} хоног
+                </span>
+              </div>
+              {(celebrate.prepayments || []).length > 0 && (
+                <div className="flex justify-between">
+                  <span style={{ color: COLORS.inkSoft }}>Урьдчилж төлсөн</span>
+                  <span>{fmtAmount((celebrate.prepayments || []).reduce((a, x) => a + (Number(x.amount) || 0), 0))}</span>
+                </div>
+              )}
+            </div>
+            <button onClick={() => setCelebrate(null)} className="w-full mt-4 rounded-xl py-2.5 text-sm font-medium" style={{ background: COLORS.ink, color: COLORS.cream }}>
+              Баярлалаа 🙌
+            </button>
+          </div>
+        </div>
+      )}
 
       {form && (
         <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={() => setForm(null)}>
