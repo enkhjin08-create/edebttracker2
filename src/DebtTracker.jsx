@@ -1391,6 +1391,16 @@ function buildLoanAdvice(loans, entries) {
   return tips;
 }
 
+// Monthly and yearly interest from whichever one was entered (yearly = monthly x 12).
+function interestRates(loan) {
+  if (loan.interestRate === "" || loan.interestRate == null) return null;
+  const r = Number(loan.interestRate) || 0;
+  const month = loan.interestUnit === "year" ? r / 12 : r;
+  const year = loan.interestUnit === "year" ? r : r * 12;
+  const f = (n) => String(Number(n.toFixed(2)));
+  return { month: f(month), year: f(year) };
+}
+
 function LoansSection({ entries, onBack, onUpdateEntry }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
@@ -1597,7 +1607,6 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
                   <p className="text-xs" style={{ color: COLORS.inkSoft }}>
                     {l.date} · {l.purpose || "зориулалт оруулаагүй"}
                     {l.termMonths ? ` · ${l.termMonths} сар (${loanEndDate(l.date, l.termMonths)} хүртэл)` : ""}
-                    {l.interestRate !== "" && l.interestRate != null ? ` · хүү ${l.interestRate}% (${l.interestUnit === "year" ? "жилийн" : "сарын"})` : ""}
                   </p>
                 </div>
                 <div className="flex gap-2 shrink-0" style={{ color: COLORS.inkSoft }}>
@@ -1613,6 +1622,12 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
 
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm mt-3" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
                 <span style={{ color: COLORS.inkSoft }}>Зээлийн дүн</span><span className="text-right">{fmtAmount(l.principal)}</span>
+                {interestRates(l) && (
+                  <>
+                    <span style={{ color: COLORS.inkSoft }}>Хүү</span>
+                    <span className="text-right">сарын {interestRates(l).month}% · жилийн {interestRates(l).year}%</span>
+                  </>
+                )}
                 <span style={{ color: COLORS.inkSoft }}>Төлсөн дүн{(l.prepayments || []).length > 0 ? " (урьдчилсан орсон)" : ""}</span><span className="text-right">{fmtAmount(t.principalPaid)}</span>
                 <span className="font-semibold">Үлдэгдэл зээл</span><span className="text-right font-semibold">{fmtAmount(t.principalLeft)}</span>
                 {(() => {
