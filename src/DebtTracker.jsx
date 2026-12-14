@@ -1592,7 +1592,7 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
         </p>
       )}
 
-      <div className="grid md:grid-cols-2 gap-3 items-start mt-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start mt-3">
         {loans.map((l, i) => {
           if (l.closed) return null;
           const t = totals[i];
@@ -1600,7 +1600,7 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
           const spent = sum((l.expenses || []).map((x) => x.amount));
           const pct = l.principal > 0 ? Math.min(100, Math.round((t.principalPaid / l.principal) * 100)) : 0;
           return (
-            <div key={l.id} className="rounded-2xl p-4" style={card}>
+            <div key={l.id} className="rounded-2xl p-4 min-w-0" style={card}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-medium truncate">{l.lender}</p>
@@ -1625,7 +1625,7 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
                 {interestRates(l) && (
                   <>
                     <span style={{ color: COLORS.inkSoft }}>Хүү</span>
-                    <span className="text-right">сарын {interestRates(l).month}% · жилийн {interestRates(l).year}%</span>
+                    <span className="text-right">сарын {interestRates(l).month}%<br />жилийн {interestRates(l).year}%</span>
                   </>
                 )}
                 <span style={{ color: COLORS.inkSoft }}>Төлсөн дүн{(l.prepayments || []).length > 0 ? " (урьдчилсан орсон)" : ""}</span><span className="text-right">{fmtAmount(t.principalPaid)}</span>
@@ -1743,7 +1743,7 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
             🎉 Хаасан зээлүүд ({closedLoans.length}) {showClosed ? "▲" : "▼"}
           </button>
           {showClosed && (
-            <div className="grid md:grid-cols-2 gap-3 mt-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
               {closedLoans.map((l) => (
                 <div key={l.id} className="rounded-2xl p-4" style={{ ...card, borderColor: COLORS.forest }}>
                   <div className="flex items-start justify-between gap-2">
