@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 14, date: "2026-12-22", title: "Зээлийн тайлан", text: "Зээл хаахдаа сүүлийн төлөлтөө оруулна. Хаасны дараа нийт төлсөн, хүүнд төлсөн, хэмнэсэн дүн, хугацаанаасаа хэр түрүүлж хаасан тайлан гарна. Хаасан зээл дээрээс \"Тайлан харах\"-аар дахин үзнэ." },
   { id: 13, date: "2026-12-10", title: "Зээл хаах", text: "Зээлээ төлж дуусахад \"Зээл хаах\" товч дарвал баяр хүргэнэ. Хаасан зээлийн үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна. Хаасан зээл тусдаа жагсаалтад хадгалагдана." },
   { id: 12, date: "2026-12-07", title: "Зээлийн урьдчилсан төлөлт", text: "Зээл дээр хуваарьт төлбөрөөс илүү төлсөн дүнг огноотойгоор бүртгэнэ. Үлдэгдэл зээлээс шууд хасагдана." },
   { id: 11, date: "2026-12-03", title: "Өдөр бүрийн төлбөр", text: "Өдөр бүр төлдөг зээл, төлбөрийг нэмж болно. Эхлэх болон дуусах өдрөө сонгоно." },
@@ -1401,6 +1402,49 @@ function interestRates(loan) {
   return { month: f(month), year: f(year) };
 }
 
+// How many scheduled installments were ticked as paid on the linked payment entry.
+function paidInstallments(entry) {
+  if (!entry) return { count: 0, amt: 0 };
+  const amt = Number(entry.amount) || 0;
+  const sched = getScheduleType(entry);
+  let count = 0;
+  if (sched === "monthly") count = (entry.paidMonths || []).length;
+  else if (sched === "once") count = entry.isPaid ? 1 : 0;
+  else count = (entry.paidDates || []).length;
+  return { count, amt };
+}
+
+// Snapshot of a loan's life, taken when it is closed (so it stays correct even if the calendar entry changes later).
+function buildLoanReport(loan, entry, finalAmount, closedDate) {
+  const inst = paidInstallments(entry);
+  const prepaySum = (loan.prepayments || []).reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const before = Number(loan.prePaid) || 0;
+  const final = Number(finalAmount) || 0;
+  const scheduled = inst.count * inst.amt;
+  const totalPaid = before + scheduled + prepaySum + final;
+  const principal = Number(loan.principal) || 0;
+  const sched = estimatePastPayments(loan.date, entryWithTerm(loan, entry), true);
+  const days = Math.max(0, Math.round((new Date(closedDate + "T00:00:00") - new Date(loan.date + "T00:00:00")) / 86400000));
+  const endPlanned = loanEndDate(loan.date, loan.termMonths);
+  const daysEarly = endPlanned ? Math.round((new Date(endPlanned + "T00:00:00") - new Date(closedDate + "T00:00:00")) / 86400000) : null;
+  return {
+    principal,
+    days,
+    beforeTracking: before,
+    installments: inst.count,
+    installmentAmt: inst.amt,
+    scheduled,
+    prepayCount: (loan.prepayments || []).length,
+    prepaySum,
+    finalPayment: final,
+    totalPaid,
+    interestPaid: totalPaid - principal,
+    plannedTotal: sched ? sched.total : null,
+    saved: sched ? sched.total - totalPaid : null,
+    daysEarly,
+  };
+}
+
 function LoansSection({ entries, onBack, onUpdateEntry }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
@@ -1411,7 +1455,8 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
   const [error, setError] = useState("");
   const [expenseFor, setExpenseFor] = useState(null); // loan id
   const [showAllTips, setShowAllTips] = useState(false);
-  const [celebrate, setCelebrate] = useState(null); // closed loan to celebrate
+  const [celebrate, setCelebrate] = useState(null); // loan whose report/celebration is shown
+  const [closing, setClosing] = useState(null); // {loan, amount, date} — close dialog
   const [showClosed, setShowClosed] = useState(false);
   const [prepayFor, setPrepayFor] = useState(null); // loan id
   const [prep, setPrep] = useState({ amount: "", note: "", date: formatDateInput(new Date()) });
@@ -1481,9 +1526,14 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
   }
 
   function closeLoan(loan) {
-    if (!window.confirm(`«${loan.lender}» зээлийг хаах уу? Үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна.`)) return;
-    const closedDate = formatDateInput(new Date());
+    setClosing({ loan, amount: "", date: formatDateInput(new Date()) });
+  }
+
+  function confirmClose() {
+    const { loan, amount, date } = closing;
+    const closedDate = date || formatDateInput(new Date());
     const entry = entries.find((e) => e.id === loan.entryId);
+    const report = buildLoanReport(loan, entry, amount, closedDate);
     let backup = null;
     if (entry && onUpdateEntry) {
       const sched = getScheduleType(entry);
@@ -1495,14 +1545,16 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
         if (!entry.endDate || entry.endDate > closedDate) onUpdateEntry(entry.id, { endDate: closedDate });
       }
     }
-    setLoans((prev) => prev.map((l) => (l.id === loan.id ? { ...l, closed: true, closedDate, entryBackup: backup } : l)));
-    setCelebrate({ ...loan, closed: true, closedDate });
+    const closedLoan = { ...loan, closed: true, closedDate, entryBackup: backup, finalPayment: Number(amount) || 0, report };
+    setLoans((prev) => prev.map((l) => (l.id === loan.id ? closedLoan : l)));
+    setClosing(null);
+    setCelebrate({ ...closedLoan, _fresh: true });
   }
 
   function reopenLoan(id) {
     const loan = loans.find((l) => l.id === id);
     if (loan && loan.entryBackup && loan.entryId && onUpdateEntry) onUpdateEntry(loan.entryId, loan.entryBackup);
-    setLoans((prev) => prev.map((l) => (l.id === id ? { ...l, closed: false, closedDate: "", entryBackup: null } : l)));
+    setLoans((prev) => prev.map((l) => (l.id === id ? { ...l, closed: false, closedDate: "", entryBackup: null, finalPayment: 0, report: null } : l)));
   }
 
   function addPrepayment(loanId) {
@@ -1756,13 +1808,42 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
                     <span className="text-xs rounded-full px-2 py-0.5 shrink-0" style={{ background: COLORS.forestSoft, color: COLORS.forest }}>Хаагдсан</span>
                   </div>
                   <p className="text-xs mt-1" style={{ color: COLORS.inkSoft, fontFamily: "'IBM Plex Mono', monospace" }}>Үлдэгдэл: {fmtAmount(0)}</p>
-                  <button onClick={() => reopenLoan(l.id)} className="text-xs mt-2" style={{ color: COLORS.inkSoft }}>
-                    Дахин нээх
-                  </button>
+                  <div className="flex gap-4 mt-2">
+                    <button onClick={() => setCelebrate({ ...l, _fresh: false })} className="text-xs font-medium" style={{ color: COLORS.forest }}>
+                      📊 Тайлан харах
+                    </button>
+                    <button onClick={() => reopenLoan(l.id)} className="text-xs" style={{ color: COLORS.inkSoft }}>
+                      Дахин нээх
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {closing && (
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={() => setClosing(null)}>
+          <div className="w-full md:max-w-sm rounded-t-2xl md:rounded-2xl p-4 space-y-3" style={{ background: COLORS.paper }} onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-semibold">«{closing.loan.lender}» зээл хаах</h2>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Сүүлийн төлөлт хэдийг төлсөн бэ? (₮)</label>
+              <MoneyInput value={closing.amount} onChange={(v) => setClosing({ ...closing, amount: v })} placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }} />
+              <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>
+                Зээлийг хаахдаа нэг дор төлсөн сүүлийн дүн. Тайланд нийт төлсөн дүнд орно. Хоосон орхиж болно.
+              </p>
+            </div>
+            <div>
+              <label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Хаасан огноо</label>
+              <input type="date" value={closing.date} onChange={(e) => setClosing({ ...closing, date: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink }} />
+            </div>
+            <p className="text-xs" style={{ color: COLORS.inkSoft }}>Хаахад үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна.</p>
+            <div className="flex gap-2">
+              <button onClick={() => setClosing(null)} className="flex-1 rounded-lg py-2.5 text-sm" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>Болих</button>
+              <button onClick={confirmClose} className="flex-1 rounded-lg py-2.5 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream }}>✓ Зээл хаах</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1772,7 +1853,7 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
             @keyframes confettiFall { 0% { transform: translateY(-20vh) rotate(0deg); opacity: 1; } 100% { transform: translateY(110vh) rotate(720deg); opacity: 0.9; } }
             @keyframes popIn { 0% { transform: scale(0.7); opacity: 0; } 70% { transform: scale(1.05); } 100% { transform: scale(1); opacity: 1; } }
           `}</style>
-          {Array.from({ length: 36 }).map((_, i) => (
+          {celebrate._fresh && Array.from({ length: 36 }).map((_, i) => (
             <span
               key={i}
               style={{
@@ -1787,29 +1868,45 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
               }}
             />
           ))}
-          <div className="relative rounded-3xl p-6 text-center max-w-sm w-full" style={{ background: COLORS.paper, animation: "popIn 0.45s ease-out" }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 56, lineHeight: 1 }}>🎉</div>
-            <h2 className="text-xl font-semibold mt-3" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Баяр хүргэе!</h2>
+          <div className="relative rounded-3xl p-6 text-center max-w-sm w-full max-h-[90vh] overflow-y-auto" style={{ background: COLORS.paper, animation: "popIn 0.45s ease-out" }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ fontSize: 56, lineHeight: 1 }}>{celebrate._fresh ? "🎉" : "📊"}</div>
+            <h2 className="text-xl font-semibold mt-3" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
+              {celebrate._fresh ? "Баяр хүргэе!" : "Зээлийн тайлан"}
+            </h2>
             <p className="text-sm mt-2">
-              «{celebrate.lender}» зээлээ амжилттай төлж дууслаа. Зээлийн дарамтаас нэг алхам чөлөөлөгдлөө! 💪
+              {celebrate._fresh
+                ? `«${celebrate.lender}» зээлээ амжилттай төлж дууслаа. Зээлийн дарамтаас нэг алхам чөлөөлөгдлөө! 💪`
+                : `«${celebrate.lender}» · ${celebrate.date} → ${celebrate.closedDate || "—"}`}
             </p>
-            <div className="rounded-xl p-3 mt-4 text-xs space-y-1" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, fontFamily: "'IBM Plex Mono', monospace" }}>
-              <div className="flex justify-between"><span style={{ color: COLORS.inkSoft }}>Авсан зээл</span><span>{fmtAmount(celebrate.principal)}</span></div>
-              <div className="flex justify-between">
-                <span style={{ color: COLORS.inkSoft }}>Зээлтэй явсан</span>
-                <span>
-                  {Math.max(0, Math.round((new Date(celebrate.closedDate) - new Date(celebrate.date)) / 86400000))} хоног
-                </span>
-              </div>
-              {(celebrate.prepayments || []).length > 0 && (
-                <div className="flex justify-between">
-                  <span style={{ color: COLORS.inkSoft }}>Урьдчилж төлсөн</span>
-                  <span>{fmtAmount((celebrate.prepayments || []).reduce((a, x) => a + (Number(x.amount) || 0), 0))}</span>
+            {(() => {
+              const r = celebrate.report || buildLoanReport(celebrate, entries.find((e) => e.id === celebrate.entryId), celebrate.finalPayment, celebrate.closedDate || formatDateInput(new Date()));
+              const days = r.days;
+              const dur = days >= 30 ? `${Math.floor(days / 30)} сар ${days % 30} хоног` : `${days} хоног`;
+              const Row = ({ k, v, bold, hint }) => (
+                <div className="flex justify-between gap-3">
+                  <span style={{ color: bold ? COLORS.ink : COLORS.inkSoft, fontWeight: bold ? 600 : 400 }}>{k}{hint ? <span className="block text-[10px]" style={{ color: COLORS.inkSoft }}>{hint}</span> : null}</span>
+                  <span className="text-right shrink-0" style={{ fontWeight: bold ? 600 : 400 }}>{v}</span>
                 </div>
-              )}
-            </div>
+              );
+              return (
+                <div className="rounded-xl p-3 mt-4 text-xs space-y-1.5 text-left" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, fontFamily: "'IBM Plex Mono', monospace" }}>
+                  <Row k="Авсан зээл" v={fmtAmount(r.principal)} />
+                  <Row k="Зээлтэй явсан" v={dur} />
+                  {r.beforeTracking > 0 && <Row k="Бүртгэхээс өмнө төлсөн" v={fmtAmount(r.beforeTracking)} />}
+                  <Row k={`Хуваарьт төлөлт (${r.installments} удаа)`} v={fmtAmount(r.scheduled)} hint={r.installments > 0 ? `${r.installments} × ${fmtAmount(r.installmentAmt)}` : null} />
+                  {r.prepayCount > 0 && <Row k={`Урьдчилсан төлөлт (${r.prepayCount} удаа)`} v={fmtAmount(r.prepaySum)} />}
+                  {r.finalPayment > 0 && <Row k="Сүүлийн төлөлт" v={fmtAmount(r.finalPayment)} />}
+                  <div style={{ borderTop: `1px solid ${COLORS.line}` }} />
+                  <Row k="Нийт төлсөн" v={fmtAmount(r.totalPaid)} bold />
+                  <Row k="Үүнээс хүүнд" v={r.interestPaid > 0 ? fmtAmount(r.interestPaid) : "—"} hint="ойролцоо: нийт төлсөн − авсан зээл" />
+                  {r.plannedTotal !== null && <Row k="Хуваарийн дагуу төлөх байсан" v={fmtAmount(r.plannedTotal)} />}
+                  {r.saved !== null && r.saved > 0 && <Row k="Хэмнэсэн дүн 🎯" v={fmtAmount(r.saved)} bold />}
+                  {r.daysEarly !== null && r.daysEarly > 0 && <Row k="Хугацаанаасаа түрүүлж" v={r.daysEarly >= 30 ? `${Math.floor(r.daysEarly / 30)} сар ${r.daysEarly % 30} хоног` : `${r.daysEarly} хоног`} bold />}
+                </div>
+              );
+            })()}
             <button onClick={() => setCelebrate(null)} className="w-full mt-4 rounded-xl py-2.5 text-sm font-medium" style={{ background: COLORS.ink, color: COLORS.cream }}>
-              Баярлалаа 🙌
+              {celebrate._fresh ? "Баярлалаа 🙌" : "Хаах"}
             </button>
           </div>
         </div>
