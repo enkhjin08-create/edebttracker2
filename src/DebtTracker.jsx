@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 15, date: "2026-12-23", title: "Утсанд апп шиг суулгах", text: "Тохиргоо → «Утсанд апп шиг суулгах» хэсэгт iPhone, Android-д нүүр дэлгэцэнд нэмэх заавар нэмэгдлээ." },
   { id: 14, date: "2026-12-22", title: "Зээлийн тайлан", text: "Зээл хаахдаа сүүлийн төлөлтөө оруулна. Хаасны дараа нийт төлсөн, хүүнд төлсөн, хэмнэсэн дүн, хугацаанаасаа хэр түрүүлж хаасан тайлан гарна. Хаасан зээл дээрээс \"Тайлан харах\"-аар дахин үзнэ." },
   { id: 13, date: "2026-12-10", title: "Зээл хаах", text: "Зээлээ төлж дуусахад \"Зээл хаах\" товч дарвал баяр хүргэнэ. Хаасан зээлийн үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна. Хаасан зээл тусдаа жагсаалтад хадгалагдана." },
   { id: 12, date: "2026-12-07", title: "Зээлийн урьдчилсан төлөлт", text: "Зээл дээр хуваарьт төлбөрөөс илүү төлсөн дүнг огноотойгоор бүртгэнэ. Үлдэгдэл зээлээс шууд хасагдана." },
@@ -2382,6 +2383,60 @@ function AdminPanel({ onBack }) {
   );
 }
 
+function InstallGuide({ rowStyle }) {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const standalone = typeof window !== "undefined" && (window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState(isIOS ? "ios" : "android");
+  const [prompt, setPrompt] = useState(null);
+  useEffect(() => {
+    const h = (e) => { e.preventDefault(); setPrompt(e); };
+    window.addEventListener("beforeinstallprompt", h);
+    return () => window.removeEventListener("beforeinstallprompt", h);
+  }, []);
+  const steps = {
+    ios: [
+      "Заавал Safari хөтчөөр debttrackere.netlify.app-г нээнэ (Facebook/Messenger доторх хөтөч биш).",
+      "Доод талын «Хуваалцах» товч (дөрвөлжин дээр сум ⬆️)-ыг дарна.",
+      "Жагсаалтыг доош гүйлгээд «Add to Home Screen» (Нүүр дэлгэцэнд нэмэх)-ийг сонгоно.",
+      "Баруун дээд буланд «Add» дарна. Нүүр дэлгэц дээр апп икон гарна."
+    ],
+    android: [
+      "Chrome хөтчөөр debttrackere.netlify.app-г нээнэ.",
+      "Баруун дээд буланд гурван цэг ⋮ цэсийг дарна.",
+      "«Install app» эсвэл «Add to Home screen» (Нүүр дэлгэцэнд нэмэх)-ийг сонгоно.",
+      "«Install» / «Add» дарна. Нүүр дэлгэц дээр апп икон гарна."
+    ],
+  };
+  if (standalone) return null;
+  return (
+    <div className="mb-2">
+      <button onClick={() => setOpen(!open)} className="w-full rounded-lg py-2.5 text-sm" style={{ ...rowStyle, color: COLORS.ink }}>
+        📱 Утсанд апп шиг суулгах
+      </button>
+      {open && (
+        <div className="rounded-lg p-3 mt-1 text-xs space-y-2" style={rowStyle}>
+          {prompt && (
+            <button onClick={async () => { prompt.prompt(); await prompt.userChoice; setPrompt(null); }} className="w-full rounded-lg py-2 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream }}>
+              Одоо суулгах
+            </button>
+          )}
+          <div className="flex gap-2">
+            {[["ios", "iPhone"], ["android", "Android"]].map(([k, l]) => (
+              <button key={k} onClick={() => setTab(k)} className="flex-1 rounded-full py-1" style={{ background: tab === k ? COLORS.ink : COLORS.cream, color: tab === k ? COLORS.cream : COLORS.ink, border: `1px solid ${COLORS.line}` }}>{l}</button>
+            ))}
+          </div>
+          <ol className="space-y-1.5 list-decimal pl-4" style={{ color: COLORS.ink }}>
+            {steps[tab].map((t, i) => <li key={i}>{t}</li>)}
+          </ol>
+          <p style={{ color: COLORS.inkSoft }}>Суулгасны дараа апп тусдаа цонхоор, хаягийн мөргүй нээгдэнэ.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SettingsModal({ user, isAdmin, onOpenAdmin, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
   const [confirmingPin, setConfirmingPin] = useState(false);
   const [confirmingMigrate, setConfirmingMigrate] = useState(false);
@@ -2450,6 +2505,8 @@ function SettingsModal({ user, isAdmin, onOpenAdmin, entryCount, onClose, onSign
           </p>
         )}
         <div className="mb-4" />
+
+        <InstallGuide rowStyle={rowStyle} />
 
         {isAdmin && (
           <button
