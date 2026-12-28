@@ -1484,6 +1484,7 @@ function PlanSection({ entries, onBack }) {
   const [safe, setSafe] = useState(true);
   const [form, setForm] = useState(null);
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -1552,6 +1553,9 @@ function PlanSection({ entries, onBack }) {
     const it = { id: form.id || genId(), name: form.name.trim(), amount, freq: form.freq, day: Number(form.day) || 1, weekday: Number(form.weekday), date: form.date, endDate: form.endDate || "", approx: !!form.approx };
     setItems((prev) => (form.id ? prev.map((x) => (x.id === form.id ? it : x)) : [...prev, it]));
     setForm(null); setError("");
+    setToast("✓ Хадгаллаа — доорх тоонууд шинэчлэгдлээ");
+    setTimeout(() => setToast(""), 2500);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const freqLabel = (it) =>
@@ -1568,6 +1572,7 @@ function PlanSection({ entries, onBack }) {
           <Plus size={13} /> Орлого нэмэх
         </button>
       </div>
+      {toast && <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-full px-4 py-2 text-sm" style={{ background: COLORS.forest, color: COLORS.cream }}>{toast}</div>}
       <h1 className="text-xl font-semibold mb-1" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Төлөвлөгөө</h1>
       <p className="text-xs mb-4" style={{ color: COLORS.inkSoft }}>Орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэхийг харуулна.</p>
       {saveError && <p className="text-xs mb-2" style={{ color: COLORS.wine }}>Хадгалж чадсангүй. Сүлжээгээ шалгаарай.</p>}
