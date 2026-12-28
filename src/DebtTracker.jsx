@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 16, date: "2026-12-28", title: "Төлөвлөгөө", text: "Зээл хуудсанд «Төлөвлөгөө» нэмэгдлээ: орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэх, дутах сар, хамгийн их үлдэх саруудыг харуулна." },
   { id: 15, date: "2026-12-23", title: "Утсанд апп шиг суулгах", text: "Тохиргоо → «Утсанд апп шиг суулгах» хэсэгт iPhone, Android-д нүүр дэлгэцэнд нэмэх заавар нэмэгдлээ." },
   { id: 14, date: "2026-12-22", title: "Зээлийн тайлан", text: "Зээл хаахдаа сүүлийн төлөлтөө оруулна. Хаасны дараа нийт төлсөн, хүүнд төлсөн, хэмнэсэн дүн, хугацаанаасаа хэр түрүүлж хаасан тайлан гарна. Хаасан зээл дээрээс \"Тайлан харах\"-аар дахин үзнэ." },
   { id: 13, date: "2026-12-10", title: "Зээл хаах", text: "Зээлээ төлж дуусахад \"Зээл хаах\" товч дарвал баяр хүргэнэ. Хаасан зээлийн үлдэгдэл 0 болж, хуанлиас ирээдүйн төлөлтүүд арилна. Хаасан зээл тусдаа жагсаалтад хадгалагдана." },
@@ -1446,7 +1447,266 @@ function buildLoanReport(loan, entry, finalAmount, closedDate) {
   };
 }
 
-function LoansSection({ entries, onBack, onUpdateEntry }) {
+// ---------- Repayment plan: income sources vs. payments, month by month ----------
+function incomeForMonth(items, year, month, safe) {
+  const numDays = daysInMonth(year, month);
+  let sum = 0;
+  items.forEach((it) => {
+    const amt = (Number(it.amount) || 0) * (it.approx && safe ? 0.7 : 1);
+    if (it.freq === "monthly") {
+      const day = Math.min(Number(it.day) || 1, numDays);
+      const ds = formatDateInput(new Date(year, month, day));
+      if (it.endDate && ds > it.endDate) return;
+      sum += amt;
+    } else if (it.freq === "weekly") {
+      for (let d = 1; d <= numDays; d++) {
+        const dt = new Date(year, month, d);
+        if (dt.getDay() === (it.weekday ?? 0)) {
+          if (it.endDate && formatDateInput(dt) > it.endDate) continue;
+          sum += amt;
+        }
+      }
+    } else if (it.date) {
+      const d = new Date(it.date + "T00:00:00");
+      if (d.getFullYear() === year && d.getMonth() === month) sum += amt;
+    }
+  });
+  return sum;
+}
+
+function PlanSection({ entries, onBack }) {
+  const emptyRef = useRef(null);
+  if (emptyRef.current === null) emptyRef.current = [];
+  const [items, setItems] = useState(emptyRef.current);
+  const [loaded, setLoaded] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [loans, setLoans] = useState([]);
+  const [safe, setSafe] = useState(true);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await storage.get("income-data");
+        if (!cancelled && res && res.value) setItems(JSON.parse(res.value));
+      } catch (e) { /* none yet */ }
+      try {
+        const res = await storage.get("loans-data");
+        if (!cancelled && res && res.value) setLoans(JSON.parse(res.value));
+      } catch (e) { /* none yet */ }
+      if (!cancelled) setLoaded(true);
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!loaded || items === emptyRef.current) return;
+    (async () => {
+      try {
+        await storage.set("income-data", JSON.stringify(items));
+        setSaveError(false);
+      } catch (e) { setSaveError(true); }
+    })();
+  }, [items, loaded]);
+
+  const payEntries = useMemo(() => entries.filter((e) => e.type === "owe"), [entries]);
+  const today = new Date();
+  const months = useMemo(() => {
+    return Array.from({ length: 12 }).map((_, i) => {
+      const dt = new Date(today.getFullYear(), today.getMonth() + i, 1);
+      const y = dt.getFullYear(), m = dt.getMonth();
+      const pay = getOccurrencesForMonth(payEntries, y, m).reduce((a, o) => a + (Number(o.entry.amount) || 0), 0);
+      const inc = incomeForMonth(items, y, m, safe);
+      return { y, m, pay, inc, left: inc - pay };
+    });
+  }, [items, payEntries, safe]);
+
+  // when do the payments end? (scan 5 years)
+  const lastPayMonth = useMemo(() => {
+    let last = null, open = false;
+    for (let i = 0; i < 60; i++) {
+      const dt = new Date(today.getFullYear(), today.getMonth() + i, 1);
+      const pay = getOccurrencesForMonth(payEntries, dt.getFullYear(), dt.getMonth()).length;
+      if (pay > 0) last = dt;
+      if (i === 59 && pay > 0) open = true;
+    }
+    return { last, open };
+  }, [payEntries]);
+
+  const hasIncome = items.length > 0;
+  const shortMonths = months.filter((x) => x.left < 0);
+  const best = months.reduce((a, b) => (b.left > a.left ? b : a), months[0]);
+  const topLoan = loans
+    .filter((l) => !l.closed && interestRates(l))
+    .sort((a, b) => Number(interestRates(b).year) - Number(interestRates(a).year))[0];
+  const maxBar = Math.max(1, ...months.map((x) => Math.max(x.inc, x.pay)));
+  const monthName = (x) => `${x.y}-${String(x.m + 1).padStart(2, "0")}`;
+
+  function save() {
+    const amount = Number(form.amount);
+    if (!form.name.trim()) return setError("Нэрээ оруулна уу.");
+    if (!amount || amount <= 0) return setError("Дүнгээ оруулна уу.");
+    if (form.freq === "once" && !form.date) return setError("Огноогоо сонгоно уу.");
+    const it = { id: form.id || genId(), name: form.name.trim(), amount, freq: form.freq, day: Number(form.day) || 1, weekday: Number(form.weekday), date: form.date, endDate: form.endDate || "", approx: !!form.approx };
+    setItems((prev) => (form.id ? prev.map((x) => (x.id === form.id ? it : x)) : [...prev, it]));
+    setForm(null); setError("");
+  }
+
+  const freqLabel = (it) =>
+    it.freq === "monthly" ? `сар бүр · ${it.day}-ны өдөр` : it.freq === "weekly" ? `7 хоног бүр ${WEEKDAY_NAMES[it.weekday ?? 0]}` : `нэг удаа · ${it.date}`;
+  const inputStyle = { border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink };
+
+  return (
+    <div className="min-h-screen max-w-3xl mx-auto px-4 py-6 md:py-10" style={{ background: COLORS.paper, color: COLORS.ink }}>
+      <div className="flex items-center justify-between mb-4">
+        <button onClick={onBack} className="text-sm flex items-center gap-1" style={{ color: COLORS.inkSoft }}>
+          <ArrowLeft size={16} /> Буцах
+        </button>
+        <button onClick={() => setForm({ name: "", amount: "", freq: "monthly", day: "1", weekday: 0, date: formatDateInput(new Date()), endDate: "", approx: false })} className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5" style={{ background: COLORS.ink, color: COLORS.cream }}>
+          <Plus size={13} /> Орлого нэмэх
+        </button>
+      </div>
+      <h1 className="text-xl font-semibold mb-1" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Төлөвлөгөө</h1>
+      <p className="text-xs mb-4" style={{ color: COLORS.inkSoft }}>Орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэхийг харуулна.</p>
+      {saveError && <p className="text-xs mb-2" style={{ color: COLORS.wine }}>Хадгалж чадсангүй. Сүлжээгээ шалгаарай.</p>}
+
+      <h2 className="text-sm font-semibold mb-2">Орлогын эх үүсвэр</h2>
+      {items.length === 0 ? (
+        <p className="text-sm rounded-xl p-4 mb-4" style={{ background: COLORS.cream, border: `1px dashed ${COLORS.line}`, color: COLORS.inkSoft }}>
+          Одоогоор орлого бүртгээгүй байна. «Орлого нэмэх» дарж цалин, дэлгүүрийн орлого зэргийг оруулна уу.
+        </p>
+      ) : (
+        <div className="space-y-2 mb-3">
+          {items.map((it) => (
+            <div key={it.id} className="rounded-xl p-3 flex items-center justify-between gap-2" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>
+              <div className="min-w-0">
+                <p className="text-sm font-medium truncate">{it.name}{it.approx && <span className="text-xs ml-1" style={{ color: COLORS.ochre }}>≈ ойролцоо</span>}</p>
+                <p className="text-xs" style={{ color: COLORS.inkSoft }}>{freqLabel(it)}</p>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-sm" style={{ fontFamily: "'IBM Plex Mono', monospace", color: COLORS.forest }}>+{fmtAmount(it.amount)}</p>
+                <button onClick={() => setForm({ ...it, amount: String(it.amount), day: String(it.day) })} className="text-xs mr-3" style={{ color: COLORS.inkSoft }}>Засах</button>
+                <button onClick={() => window.confirm(`«${it.name}» устгах уу?`) && setItems((p) => p.filter((x) => x.id !== it.id))} className="text-xs" style={{ color: COLORS.wine }}>Устгах</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {items.some((i) => i.approx) && (
+        <label className="flex items-center gap-2 text-xs mb-4" style={{ color: COLORS.inkSoft }}>
+          <input type="checkbox" checked={safe} onChange={(e) => setSafe(e.target.checked)} />
+          Найдвартай тооцох: «ойролцоо» орлогыг 70%-аар авна
+        </label>
+      )}
+
+      {hasIncome && (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+            <div className="rounded-xl p-3" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>
+              <p className="text-xs" style={{ color: COLORS.inkSoft }}>Дараагийн 12 сарын дундаж үлдэх</p>
+              <p className="text-lg font-semibold" style={{ fontFamily: "'IBM Plex Mono', monospace", color: months.reduce((a, x) => a + x.left, 0) >= 0 ? COLORS.forest : COLORS.wine }}>
+                {fmtAmount(Math.round(months.reduce((a, x) => a + x.left, 0) / 12))}
+              </p>
+            </div>
+            <div className="rounded-xl p-3" style={{ background: shortMonths.length ? COLORS.wineSoft : COLORS.forestSoft, border: `1px solid ${COLORS.line}` }}>
+              <p className="text-xs" style={{ color: COLORS.inkSoft }}>Дутах сар</p>
+              <p className="text-lg font-semibold" style={{ color: shortMonths.length ? COLORS.wine : COLORS.forest }}>{shortMonths.length ? `${shortMonths.length} сар` : "Байхгүй 👍"}</p>
+            </div>
+            <div className="rounded-xl p-3" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>
+              <p className="text-xs" style={{ color: COLORS.inkSoft }}>Сүүлийн төлбөр</p>
+              <p className="text-lg font-semibold">
+                {lastPayMonth.last ? (lastPayMonth.open ? "5+ жил" : monthName({ y: lastPayMonth.last.getFullYear(), m: lastPayMonth.last.getMonth() })) : "—"}
+              </p>
+            </div>
+          </div>
+
+          {shortMonths.length > 0 && (
+            <div className="rounded-xl p-3 mb-3 text-sm" style={{ background: COLORS.wineSoft, color: COLORS.wine }}>
+              ⚠️ Дутах сарууд: {shortMonths.map((x) => `${monthName(x)} (${fmtAmount(-x.left)})`).join(", ")}. Эдгээр сард төлбөрийн өдрийг шилжүүлэх эсвэл нэмэлт орлого олох хэрэгтэй.
+            </div>
+          )}
+          {best && best.left > 0 && (
+            <div className="rounded-xl p-3 mb-4 text-sm" style={{ background: COLORS.forestSoft, color: COLORS.forest }}>
+              💡 Хамгийн их үлдэх сар: {monthName(best)} — {fmtAmount(best.left)}.{" "}
+              {topLoan ? `Үүнийг хамгийн өндөр хүүтэй «${topLoan.lender}» (жилийн ${interestRates(topLoan).year}%) зээлд урьдчилж төлвөл хүү хэмнэнэ.` : "Үүнийг зээлдээ урьдчилж төлвөл хүү хэмнэнэ."}
+            </div>
+          )}
+
+          <h2 className="text-sm font-semibold mb-2">Сар бүрийн хуваарь</h2>
+          <div className="space-y-2">
+            {months.map((x) => (
+              <div key={monthName(x)} className="rounded-xl p-3" style={{ background: COLORS.cream, border: `1px solid ${x.left < 0 ? COLORS.wine : COLORS.line}` }}>
+                <div className="flex justify-between text-sm mb-1.5">
+                  <span className="font-medium">{monthName(x)}</span>
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: x.left < 0 ? COLORS.wine : COLORS.forest }}>
+                    {x.left < 0 ? "−" : "+"}{fmtAmount(Math.abs(x.left))}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full mb-1" style={{ background: COLORS.paperDeep }}>
+                  <div className="h-1.5 rounded-full" style={{ width: `${(x.inc / maxBar) * 100}%`, background: COLORS.forest }} />
+                </div>
+                <div className="h-1.5 rounded-full" style={{ background: COLORS.paperDeep }}>
+                  <div className="h-1.5 rounded-full" style={{ width: `${(x.pay / maxBar) * 100}%`, background: COLORS.wine }} />
+                </div>
+                <div className="flex justify-between text-xs mt-1.5" style={{ color: COLORS.inkSoft }}>
+                  <span>Орлого {fmtAmount(Math.round(x.inc))}</span>
+                  <span>Төлбөр {fmtAmount(x.pay)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>Төлбөр гэдэгт хуанли дээрх «Би өгөх» бүх төлбөр (төлсөн, төлөөгүй) орно.</p>
+        </>
+      )}
+
+      {form && (
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={() => setForm(null)}>
+          <div className="w-full md:max-w-sm rounded-t-2xl md:rounded-2xl p-4 space-y-3 max-h-[90vh] overflow-y-auto" style={{ background: COLORS.paper }} onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-semibold">{form.id ? "Орлого засах" : "Орлого нэмэх"}</h2>
+            <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Нэр (цалин, дэлгүүрийн орлого...)" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            <MoneyInput value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} placeholder="Дүн ₮" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            <div className="flex gap-2">
+              {[["monthly", "Сар бүр"], ["weekly", "7 хоног бүр"], ["once", "Нэг удаа"]].map(([k, l]) => (
+                <button key={k} onClick={() => setForm({ ...form, freq: k })} className="flex-1 rounded-full py-1.5 text-xs" style={{ background: form.freq === k ? COLORS.ink : COLORS.cream, color: form.freq === k ? COLORS.cream : COLORS.ink, border: `1px solid ${COLORS.line}` }}>{l}</button>
+              ))}
+            </div>
+            {form.freq === "monthly" && (
+              <div><label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Сарын хэддэх өдөр</label>
+                <input type="number" min="1" max="31" value={form.day} onChange={(e) => setForm({ ...form, day: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} /></div>
+            )}
+            {form.freq === "weekly" && (
+              <div><label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Гараг</label>
+                <select value={form.weekday} onChange={(e) => setForm({ ...form, weekday: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle}>
+                  {WEEKDAY_NAMES.map((n, i) => <option key={i} value={i}>{n}</option>)}
+                </select></div>
+            )}
+            {form.freq === "once" && (
+              <div><label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Огноо</label>
+                <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} /></div>
+            )}
+            {form.freq !== "once" && (
+              <div><label className="text-xs block mb-1" style={{ color: COLORS.inkSoft }}>Дуусах огноо (заавал биш)</label>
+                <input type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} /></div>
+            )}
+            <label className="flex items-center gap-2 text-xs" style={{ color: COLORS.inkSoft }}>
+              <input type="checkbox" checked={!!form.approx} onChange={(e) => setForm({ ...form, approx: e.target.checked })} />
+              Ойролцоо дүн (сар бүр хэлбэлздэг, жишээ нь дэлгүүрийн орлого)
+            </label>
+            {error && <p className="text-xs" style={{ color: COLORS.wine }}>{error}</p>}
+            <div className="flex gap-2">
+              <button onClick={() => { setForm(null); setError(""); }} className="flex-1 rounded-lg py-2.5 text-sm" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>Болих</button>
+              <button onClick={save} className="flex-1 rounded-lg py-2.5 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream }}>Хадгалах</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LoansSection({ entries, onBack, onUpdateEntry, onOpenPlan }) {
   const emptyRef = useRef(null);
   if (emptyRef.current === null) emptyRef.current = [];
   const [loans, setLoans] = useState(emptyRef.current);
@@ -1586,6 +1846,11 @@ function LoansSection({ entries, onBack, onUpdateEntry }) {
         <button onClick={onBack} className="text-sm flex items-center gap-1" style={{ color: COLORS.inkSoft }}>
           <ArrowLeft size={16} /> Буцах
         </button>
+        {onOpenPlan && (
+          <button onClick={onOpenPlan} className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5 mr-2 ml-auto" style={{ background: COLORS.forestSoft, color: COLORS.forest, border: `1px solid ${COLORS.forest}` }}>
+            📈 Төлөвлөгөө
+          </button>
+        )}
         <button
           onClick={() => setForm({ lender: "", principal: "", date: formatDateInput(new Date()), entryId: "", purpose: "", prePaid: "", termMonths: "", interestRate: "", interestUnit: "month", expenses: [] })}
           className="text-xs flex items-center gap-1 rounded-full px-3 py-1.5"
@@ -2876,11 +3141,16 @@ export default function DebtTracker() {
 
   if (!user) return <AuthScreen />;
 
+  if (view === "plan") {
+    return <PlanSection entries={entries} onBack={() => setView("loans")} />;
+  }
+
   if (view === "loans") {
     return (
       <LoansSection
         entries={entries}
         onBack={() => setView("debts")}
+        onOpenPlan={() => setView("plan")}
         onUpdateEntry={(id, patch) => setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)))}
       />
     );
