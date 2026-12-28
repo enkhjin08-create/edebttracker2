@@ -1556,7 +1556,7 @@ function PlanSection({ entries, onBack }) {
 
   const freqLabel = (it) =>
     it.freq === "monthly" ? `сар бүр · ${it.day}-ны өдөр` : it.freq === "weekly" ? `7 хоног бүр ${WEEKDAY_NAMES[it.weekday ?? 0]}` : `нэг удаа · ${it.date}`;
-  const inputStyle = { border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink };
+  const inputStyle = { border: `1px solid ${COLORS.line}`, background: COLORS.paper, color: COLORS.ink, minWidth: 0, maxWidth: "100%", boxSizing: "border-box", WebkitAppearance: "none", appearance: "none", minHeight: 40 };
 
   return (
     <div className="min-h-screen max-w-3xl mx-auto px-4 py-6 md:py-10" style={{ background: COLORS.paper, color: COLORS.ink }}>
@@ -1663,13 +1663,19 @@ function PlanSection({ entries, onBack }) {
 
       {form && (
         <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={() => setForm(null)}>
-          <div className="w-full md:max-w-sm rounded-t-2xl md:rounded-2xl p-4 space-y-3 max-h-[90vh] overflow-y-auto" style={{ background: COLORS.paper }} onClick={(e) => e.stopPropagation()}>
+          <div className="w-full md:max-w-sm rounded-t-2xl md:rounded-2xl p-4 space-y-3 max-h-[90vh] overflow-y-auto overflow-x-hidden box-border" style={{ background: COLORS.paper }} onClick={(e) => e.stopPropagation()}>
             <h2 className="font-semibold">{form.id ? "Орлого засах" : "Орлого нэмэх"}</h2>
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Нэр (цалин, дэлгүүрийн орлого...)" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
             <MoneyInput value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} placeholder="Дүн ₮" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            {(() => {
+              const a = Number(form.amount) || 0;
+              const mult = form.freq === "weekly" ? 52 / 12 : form.freq === "monthly" ? 1 : 0;
+              return mult && a ? <p className="text-xs" style={{ color: COLORS.forest }}>≈ сард {fmtAmount(Math.round(a * mult))}</p> : null;
+            })()}
+            <p className="text-xs" style={{ color: COLORS.inkSoft }}>Борлуулалт биш, бараа болон бүүстийг хассан үлдэх ашгаа оруулна. Хэцүү бол сарын ойролцоо дүнгээр «Сар бүр» сонгоно.</p>
             <div className="flex gap-2">
               {[["monthly", "Сар бүр"], ["weekly", "7 хоног бүр"], ["once", "Нэг удаа"]].map(([k, l]) => (
-                <button key={k} onClick={() => setForm({ ...form, freq: k })} className="flex-1 rounded-full py-1.5 text-xs" style={{ background: form.freq === k ? COLORS.ink : COLORS.cream, color: form.freq === k ? COLORS.cream : COLORS.ink, border: `1px solid ${COLORS.line}` }}>{l}</button>
+                <button key={k} onClick={() => setForm({ ...form, freq: k })} className="flex-1 min-w-0 rounded-full py-1.5 text-xs whitespace-nowrap" style={{ background: form.freq === k ? COLORS.ink : COLORS.cream, color: form.freq === k ? COLORS.cream : COLORS.ink, border: `1px solid ${COLORS.line}` }}>{l}</button>
               ))}
             </div>
             {form.freq === "monthly" && (
