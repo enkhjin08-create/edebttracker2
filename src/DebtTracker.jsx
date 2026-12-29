@@ -2698,7 +2698,7 @@ function QPayBox({ onPaid }) {
   );
 }
 
-function PremiumGate({ user, onBack, trialEnd, premiumUntil, onPaid }) {
+function PremiumGate({ user, onBack, trialEnd, premiumUntil, onPaid, status }) {
   const fmtD = (t) => new Date(t).toLocaleDateString("mn-MN");
   const mail = `mailto:${ADMIN_EMAIL}?subject=${encodeURIComponent("Премиум авах")}&body=${encodeURIComponent("Миний бүртгэлтэй имэйл: " + (user.email || ""))}`;
   return (
@@ -2710,7 +2710,7 @@ function PremiumGate({ user, onBack, trialEnd, premiumUntil, onPaid }) {
         <div style={{ fontSize: 44 }}>⭐</div>
         <h1 className="text-xl font-semibold mt-2" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Премиум</h1>
         <p className="text-sm mt-2" style={{ color: COLORS.inkSoft }}>
-          {premiumUntil > 0 ? `Таны премиум ${fmtD(premiumUntil)}-д дууссан.` : `Туршилтын хугацаа ${fmtD(trialEnd)}-д дууссан.`} Үргэлжлүүлэн ашиглахын тулд премиум авна уу.
+          {status ? `${status}. Төлбөр төлөхөд премиум 30 хоногоор нэмэгдэнэ.` : <>{premiumUntil > 0 ? `Таны премиум ${fmtD(premiumUntil)}-д дууссан.` : `Туршилтын хугацаа ${fmtD(trialEnd)}-д дууссан.`} Үргэлжлүүлэн ашиглахын тулд премиум авна уу.</>}
         </p>
         <ul className="text-sm text-left mt-4 space-y-1.5 mx-auto inline-block">
           <li>✓ Зээлийн бүртгэл, хүү, хугацаа, зөвлөмж</li>
@@ -2851,7 +2851,7 @@ function InstallGuide({ rowStyle }) {
   );
 }
 
-function SettingsModal({ user, premiumLabel, isAdmin, onOpenAdmin, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
+function SettingsModal({ user, premiumLabel, onOpenPremium, isAdmin, onOpenAdmin, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
   const [confirmingPin, setConfirmingPin] = useState(false);
   const [confirmingMigrate, setConfirmingMigrate] = useState(false);
   const [migrating, setMigrating] = useState(false);
@@ -2920,8 +2920,10 @@ function SettingsModal({ user, premiumLabel, isAdmin, onOpenAdmin, entryCount, o
         )}
         <div className="mb-4" />
 
-        {premiumLabel && (
-          <p className="text-xs mb-2" style={{ color: COLORS.inkSoft }}>⭐ {premiumLabel}</p>
+        {premiumLabel && !isAdmin && (
+          <button onClick={onOpenPremium} className="w-full rounded-lg py-2.5 text-sm mb-2" style={{ ...rowStyle, color: COLORS.forest }}>
+            ⭐ {premiumLabel} · Премиум авах
+          </button>
         )}
         <InstallGuide rowStyle={rowStyle} />
 
@@ -3305,6 +3307,10 @@ export default function DebtTracker() {
 
   if (!user) return <AuthScreen />;
 
+  if (view === "premium") {
+    return <PremiumGate user={user} trialEnd={trialEnd} premiumUntil={premiumUntil || 0} status={premiumLabel} onPaid={() => getPremium().then((r) => setPremiumUntil(r.until))} onBack={() => setView("debts")} />;
+  }
+
   if ((view === "plan" || view === "loans" || view === "savings") && !isAdmin) {
     if (premiumUntil === null) return loadingScreen;
     if (!hasPremium) return <PremiumGate user={user} trialEnd={trialEnd} premiumUntil={premiumUntil} onPaid={() => getPremium().then((r) => setPremiumUntil(r.until))} onBack={() => setView("debts")} />;
@@ -3436,11 +3442,11 @@ export default function DebtTracker() {
         </header>
         {!isAdmin && premiumUntil !== null && (
           <button
-            onClick={() => setShowSettings(true)}
+            onClick={() => setView("premium")}
             className="w-full text-left text-xs rounded-xl px-3 py-2 mb-3"
             style={{ background: hasPremium ? COLORS.forestSoft : COLORS.wineSoft, color: hasPremium ? COLORS.forest : COLORS.wine, border: `1px solid ${COLORS.line}` }}
           >
-            ⭐ {premiumLabel}{hasPremium ? "" : " — Зээл, Төлөвлөгөө, Хадгаламж түгжигдсэн"}
+            ⭐ {premiumLabel}{hasPremium ? " · Авах / сунгах →" : " — Зээл, Төлөвлөгөө, Хадгаламж түгжигдсэн · Авах →"}
           </button>
         )}
 
@@ -3843,6 +3849,7 @@ export default function DebtTracker() {
         <SettingsModal
           user={user}
           premiumLabel={premiumLabel}
+          onOpenPremium={() => { setShowSettings(false); setView("premium"); }}
           isAdmin={isAdmin}
           onOpenAdmin={() => { setShowSettings(false); setView("admin"); }}
           onClose={() => setShowSettings(false)}
