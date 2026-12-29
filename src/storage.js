@@ -37,6 +37,29 @@ export async function listProfiles() {
   return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
 }
 
+// Premium status lives in premium/{uid}: readable by the owner, writable only by the admin (see firestore.rules).
+export async function getPremium() {
+  const u = auth.currentUser;
+  if (!u) return { until: 0 };
+  try {
+    const snap = await getDoc(doc(db, "premium", u.uid));
+    return { until: snap.exists() ? Number(snap.data().until) || 0 : 0 };
+  } catch (e) {
+    return { until: 0 };
+  }
+}
+
+export async function listPremium() {
+  const snap = await getDocs(collection(db, "premium"));
+  const out = {};
+  snap.docs.forEach((d) => { out[d.id] = Number(d.data().until) || 0; });
+  return out;
+}
+
+export async function setPremium(uid, until) {
+  await setDoc(doc(db, "premium", uid), { until, updatedAt: Date.now() });
+}
+
 export const storage = {
   async get(key) {
     const snap = await getDoc(userDoc(key));

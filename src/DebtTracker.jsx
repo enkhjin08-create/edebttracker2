@@ -22,7 +22,7 @@ import {
   Bell,
   ArrowLeft,
 } from "lucide-react";
-import { storage, touchProfile, listProfiles, ADMIN_EMAIL } from "./storage.js";
+import { storage, touchProfile, listProfiles, getPremium, listPremium, setPremium, ADMIN_EMAIL } from "./storage.js";
 import {
   watchUser,
   signIn,
@@ -105,6 +105,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 17, date: "2026-12-29", title: "Премиум", text: "Хуанли, төлбөрийн бүртгэл үнэгүй хэвээр. Зээл, Төлөвлөгөө, Хадгаламж хэсэг 14 хоногийн туршилтын дараа премиум (5,000₮/сар) болно." },
   { id: 16, date: "2026-12-28", title: "Төлөвлөгөө", text: "Зээл хуудсанд «Төлөвлөгөө» нэмэгдлээ: орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэх, дутах сар, хамгийн их үлдэх саруудыг харуулна." },
   { id: 15, date: "2026-12-23", title: "Утсанд апп шиг суулгах", text: "Тохиргоо → «Утсанд апп шиг суулгах» хэсэгт iPhone, Android-д нүүр дэлгэцэнд нэмэх заавар нэмэгдлээ." },
   { id: 14, date: "2026-12-22", title: "Зээлийн тайлан", text: "Зээл хаахдаа сүүлийн төлөлтөө оруулна. Хаасны дараа нийт төлсөн, хүүнд төлсөн, хэмнэсэн дүн, хугацаанаасаа хэр түрүүлж хаасан тайлан гарна. Хаасан зээл дээрээс \"Тайлан харах\"-аар дахин үзнэ." },
@@ -2613,14 +2614,69 @@ function SavingsSection({ onBack }) {
 }
 
 // ---------- Settings modal ----------
+// ---------- Premium ----------
+const PREMIUM_PRICE = "5,000₮ / сар";
+const PAY_NOTE = "Төлбөрийн мэдээллийг админаас имэйлээр авна уу.";
+const TRIAL_DAYS = 14;
+const TRIAL_LAUNCH = Date.parse("2026-12-29T00:00:00+08:00");
+const DAY_MS = 86400000;
+
+function trialEndOf(user) {
+  const created = user && user.metadata && user.metadata.creationTime ? Date.parse(user.metadata.creationTime) : Date.now();
+  return Math.max(created, TRIAL_LAUNCH) + TRIAL_DAYS * DAY_MS;
+}
+
+function PremiumGate({ user, onBack, trialEnd, premiumUntil }) {
+  const fmtD = (t) => new Date(t).toLocaleDateString("mn-MN");
+  const mail = `mailto:${ADMIN_EMAIL}?subject=${encodeURIComponent("Премиум авах")}&body=${encodeURIComponent("Миний бүртгэлтэй имэйл: " + (user.email || ""))}`;
+  return (
+    <div className="min-h-screen max-w-md mx-auto px-4 py-6" style={{ background: COLORS.paper, color: COLORS.ink }}>
+      <button onClick={onBack} className="text-sm flex items-center gap-1 mb-6" style={{ color: COLORS.inkSoft }}>
+        <ArrowLeft size={16} /> Буцах
+      </button>
+      <div className="rounded-2xl p-5 text-center" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>
+        <div style={{ fontSize: 44 }}>⭐</div>
+        <h1 className="text-xl font-semibold mt-2" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Премиум</h1>
+        <p className="text-sm mt-2" style={{ color: COLORS.inkSoft }}>
+          {premiumUntil > 0 ? `Таны премиум ${fmtD(premiumUntil)}-д дууссан.` : `Туршилтын хугацаа ${fmtD(trialEnd)}-д дууссан.`} Үргэлжлүүлэн ашиглахын тулд премиум авна уу.
+        </p>
+        <ul className="text-sm text-left mt-4 space-y-1.5 mx-auto inline-block">
+          <li>✓ Зээлийн бүртгэл, хүү, хугацаа, зөвлөмж</li>
+          <li>✓ Орлого, сар бүрийн төлөвлөгөө</li>
+          <li>✓ Зээл хаах тайлан</li>
+          <li>✓ Хадгаламж</li>
+        </ul>
+        <p className="text-2xl font-semibold mt-4" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{PREMIUM_PRICE}</p>
+        <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>{PAY_NOTE}</p>
+        <a href={mail} className="block mt-4 rounded-xl py-2.5 text-sm font-medium" style={{ background: COLORS.ink, color: COLORS.cream }}>
+          Премиум авах — имэйл бичих
+        </a>
+        <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>Төлбөр баталгаажмагц админ таны эрхийг нээнэ. Хуанли болон төлбөрийн бүртгэл үнэгүй хэвээр.</p>
+      </div>
+    </div>
+  );
+}
+
 function AdminPanel({ onBack }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
+  const [prem, setPrem] = useState({});
   useEffect(() => {
     listProfiles()
       .then((r) => setRows(r.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))))
       .catch(() => setErr("Уншиж чадсангүй. Firestore rules-д profiles хэсгийг Publish хийсэн эсэхээ шалгаарай."));
+    listPremium().then(setPrem).catch(() => {});
   }, []);
+  async function extend(uid, days) {
+    const base = Math.max(Date.now(), prem[uid] || 0);
+    const until = days > 0 ? base + days * DAY_MS : 0;
+    try {
+      await setPremium(uid, until);
+      setPrem((p) => ({ ...p, [uid]: until }));
+    } catch (e) {
+      setErr("Премиум хадгалж чадсангүй. Firestore rules-д premium хэсгийг Publish хийсэн эсэхээ шалгаарай.");
+    }
+  }
   const now = Date.now();
   const day = 86400000;
   const count = (ms) => (rows || []).filter((r) => now - (r.lastSeen || 0) < ms).length;
@@ -2645,8 +2701,17 @@ function AdminPanel({ onBack }) {
           <div className="rounded-xl overflow-hidden" style={card}>
             {rows.map((r) => (
               <div key={r.uid} className="flex justify-between gap-2 px-3 py-2 text-sm" style={{ borderBottom: `1px solid ${COLORS.line}` }}>
-                <span className="truncate">{r.email}</span>
-                <span className="text-xs shrink-0" style={{ color: COLORS.inkSoft }}>{fmt(r.lastSeen)}</span>
+                <span className="min-w-0">
+                  <span className="block truncate">{r.email}</span>
+                  <span className="block text-xs" style={{ color: COLORS.inkSoft }}>{fmt(r.lastSeen)}</span>
+                </span>
+                <span className="text-xs shrink-0 text-right">
+                  <span className="block" style={{ color: (prem[r.uid] || 0) > Date.now() ? COLORS.forest : COLORS.inkSoft }}>
+                    {(prem[r.uid] || 0) > Date.now() ? `⭐ ${new Date(prem[r.uid]).toLocaleDateString("mn-MN")} хүртэл` : "Премиум үгүй"}
+                  </span>
+                  <button onClick={() => extend(r.uid, 30)} className="underline mr-2" style={{ color: COLORS.forest }}>+1 сар</button>
+                  {(prem[r.uid] || 0) > 0 && <button onClick={() => extend(r.uid, 0)} className="underline" style={{ color: COLORS.wine }}>Цуцлах</button>}
+                </span>
               </div>
             ))}
           </div>
@@ -2713,7 +2778,7 @@ function InstallGuide({ rowStyle }) {
   );
 }
 
-function SettingsModal({ user, isAdmin, onOpenAdmin, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
+function SettingsModal({ user, premiumLabel, isAdmin, onOpenAdmin, entryCount, onClose, onSignOut, onResetSavingsPin, onResendVerification, onMigrateLegacy }) {
   const [confirmingPin, setConfirmingPin] = useState(false);
   const [confirmingMigrate, setConfirmingMigrate] = useState(false);
   const [migrating, setMigrating] = useState(false);
@@ -2782,6 +2847,9 @@ function SettingsModal({ user, isAdmin, onOpenAdmin, entryCount, onClose, onSign
         )}
         <div className="mb-4" />
 
+        {premiumLabel && (
+          <p className="text-xs mb-2" style={{ color: COLORS.inkSoft }}>⭐ {premiumLabel}</p>
+        )}
         <InstallGuide rowStyle={rowStyle} />
 
         {isAdmin && (
@@ -2914,6 +2982,18 @@ export default function DebtTracker() {
   useEffect(() => {
     if (uid) touchProfile().catch(() => {});
   }, [uid]);
+
+  const [premiumUntil, setPremiumUntil] = useState(null); // null = loading
+  useEffect(() => {
+    setPremiumUntil(null);
+    if (!uid) return;
+    let cancelled = false;
+    getPremium().then((r) => { if (!cancelled) setPremiumUntil(r.until); });
+    return () => { cancelled = true; };
+  }, [uid]);
+  const trialEnd = trialEndOf(user);
+  const hasPremium = isAdmin || (premiumUntil || 0) > Date.now() || Date.now() < trialEnd;
+  const premiumLabel = isAdmin ? "Админ" : (premiumUntil || 0) > Date.now() ? `Премиум ${new Date(premiumUntil).toLocaleDateString("mn-MN")} хүртэл` : Date.now() < trialEnd ? `Туршилт ${Math.max(1, Math.ceil((trialEnd - Date.now()) / DAY_MS))} өдөр үлдсэн` : "Үнэгүй";
 
   useEffect(() => {
     setSeenUpdate(null);
@@ -3151,6 +3231,11 @@ export default function DebtTracker() {
   if (!authReady) return loadingScreen;
 
   if (!user) return <AuthScreen />;
+
+  if ((view === "plan" || view === "loans" || view === "savings") && !isAdmin) {
+    if (premiumUntil === null) return loadingScreen;
+    if (!hasPremium) return <PremiumGate user={user} trialEnd={trialEnd} premiumUntil={premiumUntil} onBack={() => setView("debts")} />;
+  }
 
   if (view === "plan") {
     return <PlanSection entries={entries} onBack={() => setView("loans")} />;
@@ -3675,6 +3760,7 @@ export default function DebtTracker() {
       {showSettings && (
         <SettingsModal
           user={user}
+          premiumLabel={premiumLabel}
           isAdmin={isAdmin}
           onOpenAdmin={() => { setShowSettings(false); setView("admin"); }}
           onClose={() => setShowSettings(false)}
