@@ -3434,6 +3434,15 @@ export default function DebtTracker() {
             </button>
           </div>
         </header>
+        {!isAdmin && premiumUntil !== null && (
+          <button
+            onClick={() => setShowSettings(true)}
+            className="w-full text-left text-xs rounded-xl px-3 py-2 mb-3"
+            style={{ background: hasPremium ? COLORS.forestSoft : COLORS.wineSoft, color: hasPremium ? COLORS.forest : COLORS.wine, border: `1px solid ${COLORS.line}` }}
+          >
+            ⭐ {premiumLabel}{hasPremium ? "" : " — Зээл, Төлөвлөгөө, Хадгаламж түгжигдсэн"}
+          </button>
+        )}
 
         {!user.emailVerified && (
           <div
