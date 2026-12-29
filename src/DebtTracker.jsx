@@ -106,7 +106,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
-  { id: 17, date: "2026-12-29", title: "Премиум", text: "Хуанли, төлбөрийн бүртгэл үнэгүй хэвээр. Зээл, Төлөвлөгөө, Хадгаламж хэсэг 14 хоногийн туршилтын дараа премиум (5,500₮/сар) болно." },
+  { id: 17, date: "2026-12-29", title: "Премиум", text: "Хуанли, төлбөрийн бүртгэл үнэгүй хэвээр. Зээл, Төлөвлөгөө, Хадгаламж хэсэг 14 хоногийн туршилтын дараа (бүртгүүлснээс хойш) премиум (5,500₮/сар) болно." },
   { id: 16, date: "2026-12-28", title: "Төлөвлөгөө", text: "Зээл хуудсанд «Төлөвлөгөө» нэмэгдлээ: орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэх, дутах сар, хамгийн их үлдэх саруудыг харуулна." },
   { id: 15, date: "2026-12-23", title: "Утсанд апп шиг суулгах", text: "Тохиргоо → «Утсанд апп шиг суулгах» хэсэгт iPhone, Android-д нүүр дэлгэцэнд нэмэх заавар нэмэгдлээ." },
   { id: 14, date: "2026-12-22", title: "Зээлийн тайлан", text: "Зээл хаахдаа сүүлийн төлөлтөө оруулна. Хаасны дараа нийт төлсөн, хүүнд төлсөн, хэмнэсэн дүн, хугацаанаасаа хэр түрүүлж хаасан тайлан гарна. Хаасан зээл дээрээс \"Тайлан харах\"-аар дахин үзнэ." },
@@ -2633,12 +2633,11 @@ function SavingsSection({ onBack }) {
 const PREMIUM_PRICE = "5,500₮ / сар";
 const PAY_NOTE = "QPay-ээр төлбөр төлмөгц эрх автоматаар нээгдэнэ.";
 const TRIAL_DAYS = 14;
-const TRIAL_LAUNCH = Date.parse("2026-12-29T00:00:00+08:00");
 const DAY_MS = 86400000;
 
 function trialEndOf(user) {
   const created = user && user.metadata && user.metadata.creationTime ? Date.parse(user.metadata.creationTime) : Date.now();
-  return Math.max(created, TRIAL_LAUNCH) + TRIAL_DAYS * DAY_MS;
+  return created + TRIAL_DAYS * DAY_MS;
 }
 
 function QPayBox({ onPaid }) {
@@ -2764,6 +2763,8 @@ function AdminPanel({ onBack }) {
   const now = Date.now();
   const day = 86400000;
   const count = (ms) => (rows || []).filter((r) => now - (r.lastSeen || 0) < ms).length;
+  const trialOver = (r) => (r.createdAt || 0) + TRIAL_DAYS * DAY_MS <= now;
+  const mustPay = (rows || []).filter((r) => r.email !== ADMIN_EMAIL && trialOver(r) && (prem[r.uid] || 0) <= now).length;
   const fmt = (t) => (t ? new Date(t).toLocaleString("mn-MN", { dateStyle: "short", timeStyle: "short" }) : "—");
   const card = { background: COLORS.paper, border: `1px solid ${COLORS.line}` };
   return (
@@ -2774,8 +2775,8 @@ function AdminPanel({ onBack }) {
       {!rows && !err && <p className="text-sm">Ачаалж байна...</p>}
       {rows && (
         <>
-          <div className="grid grid-cols-3 gap-2 mb-4">
-            {[["Нийт", rows.length], ["Сүүлийн 7 хоног", count(7 * day)], ["Сүүлийн 24 цаг", count(day)]].map(([l, v]) => (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">
+            {[["Нийт", rows.length], ["Сүүлийн 7 хоног", count(7 * day)], ["Сүүлийн 24 цаг", count(day)], ["Төлөх ёстой", mustPay]].map(([l, v]) => (
               <div key={l} className="rounded-xl p-3 text-center" style={card}>
                 <div className="text-2xl font-semibold">{v}</div>
                 <div className="text-xs" style={{ color: COLORS.inkSoft }}>{l}</div>
@@ -2791,7 +2792,7 @@ function AdminPanel({ onBack }) {
                 </span>
                 <span className="text-xs shrink-0 text-right">
                   <span className="block" style={{ color: (prem[r.uid] || 0) > Date.now() ? COLORS.forest : COLORS.inkSoft }}>
-                    {(prem[r.uid] || 0) > Date.now() ? `⭐ ${new Date(prem[r.uid]).toLocaleDateString("mn-MN")} хүртэл` : "Премиум үгүй"}
+                    {(prem[r.uid] || 0) > Date.now() ? `⭐ ${new Date(prem[r.uid]).toLocaleDateString("mn-MN")} хүртэл` : r.email === ADMIN_EMAIL ? "Админ" : trialOver(r) ? "Туршилт дууссан" : `Туршилт ${Math.max(1, Math.ceil(((r.createdAt || 0) + TRIAL_DAYS * DAY_MS - now) / DAY_MS))} өдөр`}
                   </span>
                   <button onClick={() => extend(r.uid, 30)} className="underline mr-2" style={{ color: COLORS.forest }}>+1 сар</button>
                   {(prem[r.uid] || 0) > 0 && <button onClick={() => extend(r.uid, 0)} className="underline" style={{ color: COLORS.wine }}>Цуцлах</button>}
