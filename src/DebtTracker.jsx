@@ -2644,6 +2644,7 @@ function trialEndOf(user) {
 function QPayBox({ onPaid }) {
   const [state, setState] = useState("idle"); // idle | loading | waiting | paid | error
   const [inv, setInv] = useState(null);
+  const [errMsg, setErrMsg] = useState("");
   async function authed(path, opts = {}) {
     const token = await auth.currentUser.getIdToken();
     return fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } });
@@ -2652,10 +2653,15 @@ function QPayBox({ onPaid }) {
     setState("loading");
     try {
       const res = await authed("/.netlify/functions/qpay-create", { method: "POST" });
-      if (!res.ok) throw new Error("create");
+      if (!res.ok) {
+        let d = "";
+        try { const j = await res.json(); d = [j.error, j.detail].filter(Boolean).join(": "); } catch (e) { /* not json */ }
+        throw new Error(res.status === 404 ? "Функц олдсонгүй (Netlify дээр дахин deploy хийгээгүй байж магадгүй)" : `${res.status} ${d}`.trim());
+      }
       setInv(await res.json());
       setState("waiting");
     } catch (e) {
+      setErrMsg(String(e && e.message || ""));
       setState("error");
     }
   }
@@ -2681,7 +2687,12 @@ function QPayBox({ onPaid }) {
           <button onClick={start} disabled={state === "loading"} className="w-full rounded-xl py-2.5 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream, opacity: state === "loading" ? 0.6 : 1 }}>
             {state === "loading" ? "Нэхэмжлэх үүсгэж байна..." : "QPay-ээр төлөх"}
           </button>
-          {state === "error" && <p className="text-xs mt-2" style={{ color: COLORS.wine }}>QPay холбогдож чадсангүй. Дахин оролдоно уу.</p>}
+          {state === "error" && (
+            <div className="mt-2">
+              <p className="text-xs" style={{ color: COLORS.wine }}>QPay холбогдож чадсангүй. Дахин оролдоно уу.</p>
+              {errMsg && <p className="text-[11px] mt-1 break-words" style={{ color: COLORS.inkSoft }}>Тайлбар: {errMsg}</p>}
+            </div>
+          )}
         </>
       ) : (
         <div className="space-y-3">
