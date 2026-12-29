@@ -2289,6 +2289,7 @@ function SavingsSection({ onBack }) {
   const [error, setError] = useState("");
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalInput, setGoalInput] = useState("");
+  const [titleInput, setTitleInput] = useState("");
   const [startInput, setStartInput] = useState("");
 
   useEffect(() => {
@@ -2340,11 +2341,13 @@ function SavingsSection({ onBack }) {
 
   function saveGoalEdit() {
     const g = parseFloat(goalInput);
+    const t = titleInput.trim();
     const s = parseFloat(startInput);
     setData((d) => ({
       ...d,
       goal: g > 0 ? g : d.goal,
       start: s >= 0 ? s : d.start,
+      title: t || d.title,
     }));
     setEditingGoal(false);
   }
@@ -2402,7 +2405,7 @@ function SavingsSection({ onBack }) {
               className="text-xl md:text-2xl font-semibold"
               style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
             >
-              Талбайн урьдчилгааны хадгаламж
+              {data.title || (data.goal > 0 || (data.entries || []).length > 0 ? "Талбайн урьдчилгааны хадгаламж" : "Миний хадгаламж")}
             </h1>
           </div>
         </header>
@@ -2432,6 +2435,7 @@ function SavingsSection({ onBack }) {
             <button
               onClick={() => {
                 setGoalInput(String(data.goal));
+                setTitleInput(data.title || "");
                 setStartInput(String(data.start));
                 setEditingGoal(true);
               }}
@@ -2447,6 +2451,16 @@ function SavingsSection({ onBack }) {
               className="rounded-xl p-3 mb-3 space-y-2"
               style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}` }}
             >
+              <div>
+                <label className="text-xs" style={{ color: COLORS.inkSoft }}>Хадгаламжийн нэр (жишээ: Гэрийн урьдчилгаа, Аялал)</label>
+                <input
+                  value={titleInput}
+                  onChange={(e) => setTitleInput(e.target.value)}
+                  placeholder="Миний хадгаламж"
+                  className="w-full rounded-lg px-3 py-2 text-sm mt-1"
+                  style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
+                />
+              </div>
               <div>
                 <label className="text-xs" style={{ color: COLORS.inkSoft }}>Эхлэх дүн (одоо байгаа)</label>
                 <MoneyInput
