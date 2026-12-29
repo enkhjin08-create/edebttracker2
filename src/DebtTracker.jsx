@@ -23,6 +23,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { storage, touchProfile, listProfiles, getPremium, listPremium, setPremium, ADMIN_EMAIL } from "./storage.js";
+import { auth } from "./firebase.js";
 import {
   watchUser,
   signIn,
@@ -2616,7 +2617,7 @@ function SavingsSection({ onBack }) {
 // ---------- Settings modal ----------
 // ---------- Premium ----------
 const PREMIUM_PRICE = "5,000₮ / сар";
-const PAY_NOTE = "Төлбөрийн мэдээллийг админаас имэйлээр авна уу.";
+const PAY_NOTE = "QPay-ээр төлбөр төлмөгц эрх автоматаар нээгдэнэ.";
 const TRIAL_DAYS = 14;
 const TRIAL_LAUNCH = Date.parse("2026-12-29T00:00:00+08:00");
 const DAY_MS = 86400000;
@@ -2626,7 +2627,64 @@ function trialEndOf(user) {
   return Math.max(created, TRIAL_LAUNCH) + TRIAL_DAYS * DAY_MS;
 }
 
-function PremiumGate({ user, onBack, trialEnd, premiumUntil }) {
+function QPayBox({ onPaid }) {
+  const [state, setState] = useState("idle"); // idle | loading | waiting | paid | error
+  const [inv, setInv] = useState(null);
+  async function authed(path, opts = {}) {
+    const token = await auth.currentUser.getIdToken();
+    return fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } });
+  }
+  async function start() {
+    setState("loading");
+    try {
+      const res = await authed("/.netlify/functions/qpay-create", { method: "POST" });
+      if (!res.ok) throw new Error("create");
+      setInv(await res.json());
+      setState("waiting");
+    } catch (e) {
+      setState("error");
+    }
+  }
+  useEffect(() => {
+    if (state !== "waiting" || !inv) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const res = await authed(`/.netlify/functions/qpay-status?ref=${encodeURIComponent(inv.ref)}`);
+        const j = await res.json();
+        if (!stop && j.status === "paid") { setState("paid"); onPaid(); return; }
+      } catch (e) { /* keep polling */ }
+      if (!stop) timer = setTimeout(tick, 4000);
+    };
+    let timer = setTimeout(tick, 4000);
+    return () => { stop = true; clearTimeout(timer); };
+  }, [state, inv]);
+  if (state === "paid") return <p className="text-sm mt-4" style={{ color: COLORS.forest }}>✓ Төлбөр баталгаажлаа. Баярлалаа!</p>;
+  return (
+    <div className="mt-4">
+      {state === "idle" || state === "error" || state === "loading" ? (
+        <>
+          <button onClick={start} disabled={state === "loading"} className="w-full rounded-xl py-2.5 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream, opacity: state === "loading" ? 0.6 : 1 }}>
+            {state === "loading" ? "Нэхэмжлэх үүсгэж байна..." : "QPay-ээр төлөх"}
+          </button>
+          {state === "error" && <p className="text-xs mt-2" style={{ color: COLORS.wine }}>QPay холбогдож чадсангүй. Дахин оролдоно уу.</p>}
+        </>
+      ) : (
+        <div className="space-y-3">
+          {inv.qr_image && <img alt="QPay QR" className="mx-auto rounded-lg" style={{ width: 200, height: 200 }} src={`data:image/png;base64,${inv.qr_image}`} />}
+          <p className="text-xs" style={{ color: COLORS.inkSoft }}>QR-ыг банкны апп-аараа уншуулна. Төлбөр төлөгдмөгц энэ хуудас өөрөө шинэчлэгдэнэ.</p>
+          <div className="flex flex-wrap gap-2 justify-center">
+            {(inv.urls || []).slice(0, 8).map((u) => (
+              <a key={u.name} href={u.link} className="text-xs rounded-full px-3 py-1.5" style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}>{u.name}</a>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PremiumGate({ user, onBack, trialEnd, premiumUntil, onPaid }) {
   const fmtD = (t) => new Date(t).toLocaleDateString("mn-MN");
   const mail = `mailto:${ADMIN_EMAIL}?subject=${encodeURIComponent("Премиум авах")}&body=${encodeURIComponent("Миний бүртгэлтэй имэйл: " + (user.email || ""))}`;
   return (
@@ -2648,10 +2706,11 @@ function PremiumGate({ user, onBack, trialEnd, premiumUntil }) {
         </ul>
         <p className="text-2xl font-semibold mt-4" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{PREMIUM_PRICE}</p>
         <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>{PAY_NOTE}</p>
-        <a href={mail} className="block mt-4 rounded-xl py-2.5 text-sm font-medium" style={{ background: COLORS.ink, color: COLORS.cream }}>
-          Премиум авах — имэйл бичих
+        <QPayBox onPaid={onPaid} />
+        <a href={mail} className="block mt-3 rounded-xl py-2.5 text-sm" style={{ border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}>
+          Эсвэл имэйлээр холбогдох
         </a>
-        <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>Төлбөр баталгаажмагц админ таны эрхийг нээнэ. Хуанли болон төлбөрийн бүртгэл үнэгүй хэвээр.</p>
+        <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>Төлбөр автоматаар баталгаажна. Хуанли болон төлбөрийн бүртгэл үнэгүй хэвээр.</p>
       </div>
     </div>
   );
@@ -3234,7 +3293,7 @@ export default function DebtTracker() {
 
   if ((view === "plan" || view === "loans" || view === "savings") && !isAdmin) {
     if (premiumUntil === null) return loadingScreen;
-    if (!hasPremium) return <PremiumGate user={user} trialEnd={trialEnd} premiumUntil={premiumUntil} onBack={() => setView("debts")} />;
+    if (!hasPremium) return <PremiumGate user={user} trialEnd={trialEnd} premiumUntil={premiumUntil} onPaid={() => getPremium().then((r) => setPremiumUntil(r.until))} onBack={() => setView("debts")} />;
   }
 
   if (view === "plan") {
