@@ -37,15 +37,15 @@ export async function uidFromRequest(req) {
 }
 
 function base() {
-  return (process.env.QPAY_BASE_URL || "https://merchant.qpay.mn").replace(/\/$/, "");
+  return (process.env.QPAY_BASE_URL || "https://merchant.qpay.mn").trim().replace(/\/$/, "");
 }
 
 let tokenCache = { token: null, exp: 0 };
 export async function qpayToken() {
   if (tokenCache.token && Date.now() < tokenCache.exp - 60000) return tokenCache.token;
-  const basic = Buffer.from(`${process.env.QPAY_USERNAME}:${process.env.QPAY_PASSWORD}`).toString("base64");
+  const basic = Buffer.from(`${(process.env.QPAY_USERNAME || "").trim()}:${(process.env.QPAY_PASSWORD || "").trim()}`).toString("base64");
   const res = await fetch(`${base()}/v2/auth/token`, { method: "POST", headers: { Authorization: `Basic ${basic}` } });
-  if (!res.ok) throw new Error(`QPay auth failed: ${res.status}`);
+  if (!res.ok) throw new Error(`QPay auth failed: ${res.status} (${new URL(base()).host}, username ${(process.env.QPAY_USERNAME || "").trim().length} тэмдэгт, password ${(process.env.QPAY_PASSWORD || "").trim().length} тэмдэгт)`);
   const j = await res.json();
   tokenCache = { token: j.access_token, exp: Date.now() + 50 * 60 * 1000 };
   return tokenCache.token;

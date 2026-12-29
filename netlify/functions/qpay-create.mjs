@@ -12,7 +12,7 @@ export default async (req) => {
     const ref = `pm_${uid.slice(0, 8)}_${Date.now().toString(36)}`;
     const site = process.env.URL || new URL(req.url).origin;
     const inv = await qpayFetch("/v2/invoice", {
-      invoice_code: process.env.QPAY_INVOICE_CODE,
+      invoice_code: process.env.QPAY_INVOICE_CODE.trim(),
       sender_invoice_no: ref,
       invoice_receiver_code: uid.slice(0, 30),
       invoice_description: "Debt tracker premium 1 sar",
