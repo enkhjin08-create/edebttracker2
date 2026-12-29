@@ -2636,7 +2636,7 @@ const TRIAL_DAYS = 14;
 const DAY_MS = 86400000;
 
 function trialEndOf(user) {
-  const created = user && user.metadata && user.metadata.creationTime ? Date.parse(user.metadata.creationTime) : Date.now();
+  const created = user && user.createdAt ? user.createdAt : Date.now();
   return created + TRIAL_DAYS * DAY_MS;
 }
 

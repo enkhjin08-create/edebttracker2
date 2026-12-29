@@ -10,7 +10,7 @@ import {
 import { auth } from "./firebase.js";
 
 function snapshot(u) {
-  return u ? { uid: u.uid, email: u.email, emailVerified: u.emailVerified } : null;
+  return u ? { uid: u.uid, email: u.email, emailVerified: u.emailVerified, createdAt: u.metadata && u.metadata.creationTime ? Date.parse(u.metadata.creationTime) : null } : null;
 }
 
 export function watchUser(cb) {
