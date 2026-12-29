@@ -1631,7 +1631,7 @@ function PlanSection({ entries, onBack }) {
 
           {shortMonths.length > 0 && (
             <div className="rounded-xl p-3 mb-3 text-sm" style={{ background: COLORS.wineSoft, color: COLORS.wine }}>
-              ⚠️ Дутах сарууд: {shortMonths.map((x) => `${monthName(x)} (${fmtAmount(-x.left)})`).join(", ")}. Эдгээр сард төлбөрийн өдрийг шилжүүлэх эсвэл нэмэлт орлого олох хэрэгтэй.
+              ⚠️ {shortMonths.length === months.length ? "Ирэх 12 сар бүгд" : `${shortMonths.length} сар`} орлого төлбөрөөсөө бага байна. Хамгийн их дутах нь {monthName(shortMonths.reduce((a, b) => (b.left < a.left ? b : a)))} ({fmtAmount(-Math.min(...shortMonths.map((x) => x.left)))}), дунджаар сард {fmtAmount(Math.round(shortMonths.reduce((a, x) => a - x.left, 0) / shortMonths.length))}. Төлбөрийн өдрийг шилжүүлэх эсвэл нэмэлт орлого олох хэрэгтэй.
             </div>
           )}
           {best && best.left > 0 && (
@@ -2535,7 +2535,7 @@ function SavingsSection({ onBack }) {
               className="text-base font-semibold mt-1"
               style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
             >
-              {projectedDate ? projectedDate.toLocaleDateString("mn-MN") : "—"}
+              {projectedDate ? projectedDate.toLocaleDateString("sv-SE") : "—"}
             </p>
           </div>
         </div>
@@ -2603,7 +2603,7 @@ function SavingsSection({ onBack }) {
                   <div>
                     <p className="text-sm" style={{ color: COLORS.ink }}>{en.note}</p>
                     <p className="text-xs" style={{ color: COLORS.inkSoft }}>
-                      {new Date(en.date).toLocaleDateString("mn-MN")}
+                      {new Date(en.date).toLocaleDateString("sv-SE")}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
@@ -2709,7 +2709,7 @@ function QPayBox({ onPaid }) {
 }
 
 function PremiumGate({ user, onBack, trialEnd, premiumUntil, onPaid, status }) {
-  const fmtD = (t) => new Date(t).toLocaleDateString("mn-MN");
+  const fmtD = (t) => new Date(t).toLocaleDateString("sv-SE");
   const mail = `mailto:${ADMIN_EMAIL}?subject=${encodeURIComponent("Премиум авах")}&body=${encodeURIComponent("Миний бүртгэлтэй имэйл: " + (user.email || ""))}`;
   return (
     <div className="min-h-screen max-w-md mx-auto px-4 py-6" style={{ background: COLORS.paper, color: COLORS.ink }}>
@@ -2765,10 +2765,10 @@ function AdminPanel({ onBack }) {
   const count = (ms) => (rows || []).filter((r) => now - (r.lastSeen || 0) < ms).length;
   const trialOver = (r) => (r.createdAt || 0) + TRIAL_DAYS * DAY_MS <= now;
   const mustPay = (rows || []).filter((r) => r.email !== ADMIN_EMAIL && trialOver(r) && (prem[r.uid] || 0) <= now).length;
-  const fmt = (t) => (t ? new Date(t).toLocaleString("mn-MN", { dateStyle: "short", timeStyle: "short" }) : "—");
+  const fmt = (t) => (t ? new Date(t).toLocaleString("sv-SE").slice(0, 16) : "—");
   const card = { background: COLORS.paper, border: `1px solid ${COLORS.line}` };
   return (
-    <div className="min-h-screen p-4 max-w-2xl mx-auto" style={{ background: COLORS.cream, color: COLORS.ink }}>
+    <div className="min-h-screen p-4 max-w-2xl mx-auto" style={{ background: COLORS.paper, color: COLORS.ink }}>
       <button onClick={onBack} className="text-sm mb-4" style={{ color: COLORS.inkSoft }}>← Буцах</button>
       <h1 className="text-xl font-semibold mb-4">Админ — хэрэглэгчид</h1>
       {err && <p className="text-sm" style={{ color: COLORS.wine }}>{err}</p>}
@@ -2792,7 +2792,7 @@ function AdminPanel({ onBack }) {
                 </span>
                 <span className="text-xs shrink-0 text-right">
                   <span className="block" style={{ color: (prem[r.uid] || 0) > Date.now() ? COLORS.forest : COLORS.inkSoft }}>
-                    {(prem[r.uid] || 0) > Date.now() ? `⭐ ${new Date(prem[r.uid]).toLocaleDateString("mn-MN")} хүртэл` : r.email === ADMIN_EMAIL ? "Админ" : trialOver(r) ? "Туршилт дууссан" : `Туршилт ${Math.max(1, Math.ceil(((r.createdAt || 0) + TRIAL_DAYS * DAY_MS - now) / DAY_MS))} өдөр`}
+                    {(prem[r.uid] || 0) > Date.now() ? `⭐ ${new Date(prem[r.uid]).toLocaleDateString("sv-SE")} хүртэл` : r.email === ADMIN_EMAIL ? "Админ" : trialOver(r) ? "Туршилт дууссан" : `Туршилт ${Math.max(1, Math.ceil(((r.createdAt || 0) + TRIAL_DAYS * DAY_MS - now) / DAY_MS))} өдөр`}
                   </span>
                   <button onClick={() => extend(r.uid, 30)} className="underline mr-2" style={{ color: COLORS.forest }}>+1 сар</button>
                   {(prem[r.uid] || 0) > 0 && <button onClick={() => extend(r.uid, 0)} className="underline" style={{ color: COLORS.wine }}>Цуцлах</button>}
@@ -3080,7 +3080,7 @@ export default function DebtTracker() {
   }, [uid]);
   const trialEnd = trialEndOf(user);
   const hasPremium = isAdmin || (premiumUntil || 0) > Date.now() || Date.now() < trialEnd;
-  const premiumLabel = isAdmin ? "Админ" : (premiumUntil || 0) > Date.now() ? `Премиум ${new Date(premiumUntil).toLocaleDateString("mn-MN")} хүртэл` : Date.now() < trialEnd ? `Туршилт ${Math.max(1, Math.ceil((trialEnd - Date.now()) / DAY_MS))} өдөр үлдсэн` : "Үнэгүй";
+  const premiumLabel = isAdmin ? "Админ" : (premiumUntil || 0) > Date.now() ? `Премиум ${new Date(premiumUntil).toLocaleDateString("sv-SE")} хүртэл` : Date.now() < trialEnd ? `Туршилт ${Math.max(1, Math.ceil((trialEnd - Date.now()) / DAY_MS))} өдөр үлдсэн` : "Үнэгүй";
 
   useEffect(() => {
     setSeenUpdate(null);
@@ -3789,7 +3789,7 @@ export default function DebtTracker() {
                               style={{ color: isOverdue ? COLORS.wine : COLORS.inkSoft }}
                             >
                               {isOverdue ? "Хэтэрсэн: " : "Дараагийн: "}
-                              {nd.toLocaleDateString("mn-MN")}
+                              {nd.toLocaleDateString("sv-SE")}
                             </p>
                           )}
                         </div>
