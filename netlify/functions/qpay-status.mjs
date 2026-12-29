@@ -1,16 +1,15 @@
-import { admin, json, uidFromRequest, settle } from "./_qpay.mjs";
-
-// The app polls this after showing the QR. It re-checks with QPay, so it works even if the callback is late.
 export default async (req) => {
-  const uid = await uidFromRequest(req);
-  if (!uid) return json({ error: "unauthorized" }, 401);
-  const ref = new URL(req.url).searchParams.get("ref") || "";
+  const jr = (body, status) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   try {
+    const { admin, uidFromRequest, settle } = await import("./_qpay.mjs");
+    const uid = await uidFromRequest(req);
+    if (!uid) return jr({ error: "unauthorized" }, 401);
+    const ref = new URL(req.url).searchParams.get("ref") || "";
     const snap = await admin().db.collection("payments").doc(ref).get();
-    if (!snap.exists || snap.data().uid !== uid) return json({ status: "unknown" }, 404);
-    return json(await settle(ref));
+    if (!snap.exists || snap.data().uid !== uid) return jr({ status: "unknown" }, 404);
+    return jr(await settle(ref), 200);
   } catch (e) {
     console.error(e);
-    return json({ error: "status_failed" }, 500);
+    return jr({ error: "status_failed", detail: String((e && e.message) || e).slice(0, 200) }, 500);
   }
 };
