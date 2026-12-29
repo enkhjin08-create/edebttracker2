@@ -7,7 +7,7 @@ import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 
-export const PRICE = 5000; // MNT per month
+export const PRICE = 5500; // MNT per month
 export const PERIOD_DAYS = 30;
 const DAY = 86400000;
 
