@@ -106,6 +106,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 18, date: "2027-01-02", title: "Хадгаламж шинэчлэгдлээ", text: "Одоо хэд хэдэн хадгаламжийн зорилго тавьж болно (гэр, аялал, нөөц сан...). Зорилго бүрд сард хуримтлуулах дүн оруулбал Төлөвлөгөө хэсэг сар бүрийн үлдэгдлээс хасч тооцно. Хуучин хадгаламж автоматаар нэг зорилго болж шилжсэн. Хуудас өргөн болсон." },
   { id: 17, date: "2026-12-29", title: "Премиум", text: "Хуанли, төлбөрийн бүртгэл үнэгүй хэвээр. Зээл, Төлөвлөгөө, Хадгаламж хэсэг 14 хоногийн туршилтын дараа (бүртгүүлснээс хойш) премиум (5,500₮/сар) болно." },
   { id: 16, date: "2026-12-28", title: "Төлөвлөгөө", text: "Зээл хуудсанд «Төлөвлөгөө» нэмэгдлээ: орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэх, дутах сар, хамгийн их үлдэх саруудыг харуулна." },
   { id: 15, date: "2026-12-23", title: "Утсанд апп шиг суулгах", text: "Тохиргоо → «Утсанд апп шиг суулгах» хэсэгт iPhone, Android-д нүүр дэлгэцэнд нэмэх заавар нэмэгдлээ." },
@@ -1180,6 +1181,45 @@ function fmtSavings(n) {
   return Math.round(num).toLocaleString("mn-MN") + "₮";
 }
 
+// savings-data v2 = { goals: [{ id, title, goal, start, monthly, entries }] }.
+// Older data was a single goal { goal, start, entries, title } — wrap it as one goal.
+function normalizeSavings(raw) {
+  if (raw && Array.isArray(raw.goals)) {
+    return { goals: raw.goals.map((g) => ({ ...g, entries: g.entries || [], start: Number(g.start) || 0, monthly: Number(g.monthly) || 0 })) };
+  }
+  if (!raw) return { goals: [] };
+  const entries = raw.entries || [];
+  const has = Number(raw.goal) > 0 || entries.length > 0 || Number(raw.start) > 0;
+  if (!has) return { goals: [] };
+  return {
+    goals: [{ id: "legacy", title: raw.title || "Талбайн урьдчилгааны хадгаламж", goal: Number(raw.goal) || 0, start: Number(raw.start) || 0, monthly: 0, entries }],
+  };
+}
+
+function savingsStats(g) {
+  const entries = g.entries || [];
+  const totalAdded = entries.reduce((s, en) => s + (Number(en.amount) || 0), 0);
+  const current = (Number(g.start) || 0) + totalAdded;
+  const goal = Number(g.goal) || 0;
+  const remaining = Math.max(goal - current, 0);
+  const pct = goal > 0 ? Math.min((current / goal) * 100, 100) : 0;
+  const oldest = entries[entries.length - 1];
+  const days = oldest ? Math.max(1, Math.ceil((Date.now() - new Date(oldest.date).getTime()) / 86400000)) : 0;
+  const avgDaily = days > 0 ? totalAdded / days : 0;
+  const daysToGoal = avgDaily > 0 && remaining > 0 ? Math.ceil(remaining / avgDaily) : null;
+  return { current, goal, remaining, pct, avgDaily, projected: daysToGoal ? new Date(Date.now() + daysToGoal * 86400000) : null };
+}
+
+// planned saving for month index i (0 = this month), summed over goals that are not yet full
+function savingsForMonth(savings, i) {
+  return (savings.goals || []).reduce((sum, g) => {
+    const m = Number(g.monthly) || 0;
+    if (!m) return sum;
+    const rem = savingsStats(g).remaining;
+    return sum + Math.max(0, Math.min(m, rem - i * m));
+  }, 0);
+}
+
 // ---------- Loans ----------
 // Loan figures, modelled on a bank's loan screen:
 //  - principalPaid / principalLeft come from the "paid principal" you copy from the bank (prePaid)
@@ -1483,6 +1523,8 @@ function PlanSection({ entries, onBack }) {
   const [loaded, setLoaded] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [loans, setLoans] = useState([]);
+  const [savings, setSavings] = useState({ goals: [] });
+  const [withSavings, setWithSavings] = useState(true);
   const [safe, setSafe] = useState(true);
   const [form, setForm] = useState(null);
   const [error, setError] = useState("");
@@ -1498,6 +1540,10 @@ function PlanSection({ entries, onBack }) {
       try {
         const res = await storage.get("loans-data");
         if (!cancelled && res && res.value) setLoans(JSON.parse(res.value));
+      } catch (e) { /* none yet */ }
+      try {
+        const res = await storage.get("savings-data");
+        if (!cancelled && res && res.value) setSavings(normalizeSavings(JSON.parse(res.value)));
       } catch (e) { /* none yet */ }
       if (!cancelled) setLoaded(true);
     })();
@@ -1522,9 +1568,11 @@ function PlanSection({ entries, onBack }) {
       const y = dt.getFullYear(), m = dt.getMonth();
       const pay = getOccurrencesForMonth(payEntries, y, m).reduce((a, o) => a + (Number(o.entry.amount) || 0), 0);
       const inc = incomeForMonth(items, y, m, safe);
-      return { y, m, pay, inc, left: inc - pay };
+      const save = withSavings ? savingsForMonth(savings, i) : 0;
+      return { y, m, pay, inc, save, left: inc - pay - save };
     });
-  }, [items, payEntries, safe]);
+  }, [items, payEntries, safe, savings, withSavings]);
+  const hasSavingsPlan = savingsForMonth(savings, 0) > 0;
 
   // when do the payments end? (scan 5 years)
   const lastPayMonth = useMemo(() => {
@@ -1608,6 +1656,13 @@ function PlanSection({ entries, onBack }) {
         </label>
       )}
 
+      {hasSavingsPlan && (
+        <label className="flex items-center gap-2 text-xs mb-4" style={{ color: COLORS.inkSoft }}>
+          <input type="checkbox" checked={withSavings} onChange={(e) => setWithSavings(e.target.checked)} />
+          Хадгаламжийн сарын төлөвлөгөөг (сард {fmtAmount(Math.round(savingsForMonth(savings, 0)))}) хасч тооцох
+        </label>
+      )}
+
       {hasIncome && (
         <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
@@ -1660,11 +1715,12 @@ function PlanSection({ entries, onBack }) {
                 <div className="flex justify-between text-xs mt-1.5" style={{ color: COLORS.inkSoft }}>
                   <span>Орлого {fmtAmount(Math.round(x.inc))}</span>
                   <span>Төлбөр {fmtAmount(x.pay)}</span>
+                  {x.save > 0 && <span>Хуримтлал {fmtAmount(Math.round(x.save))}</span>}
                 </div>
               </div>
             ))}
           </div>
-          <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>Төлбөр гэдэгт хуанли дээрх «Би өгөх» бүх төлбөр (төлсөн, төлөөгүй) орно.</p>
+          <p className="text-xs mt-3" style={{ color: COLORS.inkSoft }}>Төлбөр гэдэгт хуанли дээрх «Би өгөх» бүх төлбөр (төлсөн, төлөөгүй) орно.{hasSavingsPlan && withSavings ? " Хуримтлал нь Хадгаламж хэсэгт сард хуримтлуулахаар төлөвлөсөн дүн." : ""}</p>
         </>
       )}
 
@@ -2280,17 +2336,15 @@ function LoansSection({ entries, onBack, onUpdateEntry, onOpenPlan }) {
 
 function SavingsSection({ onBack }) {
   const defaultDataRef = useRef(null);
-  if (defaultDataRef.current === null) defaultDataRef.current = { goal: 0, start: 0, entries: [] };
+  if (defaultDataRef.current === null) defaultDataRef.current = { goals: [] };
   const [data, setData] = useState(defaultDataRef.current);
   const [loaded, setLoaded] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [openId, setOpenId] = useState(null); // null = goal list
+  const [form, setForm] = useState(null); // {id?, title, goal, start, monthly}
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const [editingGoal, setEditingGoal] = useState(false);
-  const [goalInput, setGoalInput] = useState("");
-  const [titleInput, setTitleInput] = useState("");
-  const [startInput, setStartInput] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -2298,7 +2352,7 @@ function SavingsSection({ onBack }) {
       try {
         const res = await storage.getOrMigrate("savings-data");
         if (!cancelled && res && res.value) {
-          setData(JSON.parse(res.value));
+          setData(normalizeSavings(JSON.parse(res.value)));
         }
       } catch (e) {
         // no saved data yet
@@ -2322,6 +2376,15 @@ function SavingsSection({ onBack }) {
     })();
   }, [data, loaded]);
 
+  const goals = data.goals;
+  const open = goals.find((g) => g.id === openId) || null;
+  const card = { background: COLORS.cream, border: `1px solid ${COLORS.line}` };
+  const inputSt = { background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink };
+
+  function patchGoal(id, fn) {
+    setData((d) => ({ ...d, goals: d.goals.map((g) => (g.id === id ? fn(g) : g)) }));
+  }
+
   function addEntry() {
     const val = parseFloat(amount);
     if (!val || val <= 0) {
@@ -2330,299 +2393,304 @@ function SavingsSection({ onBack }) {
     }
     setError("");
     const entry = { id: genId(), amount: val, note: note || "Хуримтлал", date: new Date().toISOString() };
-    setData((d) => ({ ...d, entries: [entry, ...d.entries] }));
+    patchGoal(open.id, (g) => ({ ...g, entries: [entry, ...g.entries] }));
     setAmount("");
     setNote("");
   }
 
   function removeEntry(id) {
-    setData((d) => ({ ...d, entries: d.entries.filter((en) => en.id !== id) }));
+    patchGoal(open.id, (g) => ({ ...g, entries: g.entries.filter((en) => en.id !== id) }));
   }
 
-  function saveGoalEdit() {
-    const g = parseFloat(goalInput);
-    const t = titleInput.trim();
-    const s = parseFloat(startInput);
-    setData((d) => ({
-      ...d,
-      goal: g > 0 ? g : d.goal,
-      start: s >= 0 ? s : d.start,
-      title: t || d.title,
-    }));
-    setEditingGoal(false);
+  function saveGoal() {
+    const title = form.title.trim();
+    const goal = parseFloat(form.goal);
+    if (!title) return setError("Зорилгын нэрээ оруулна уу");
+    if (!goal || goal <= 0) return setError("Зорилгын дүнгээ оруулна уу");
+    const start = Math.max(0, parseFloat(form.start) || 0);
+    const monthly = Math.max(0, parseFloat(form.monthly) || 0);
+    setError("");
+    if (form.id) {
+      patchGoal(form.id, (g) => ({ ...g, title, goal, start, monthly }));
+    } else {
+      const g = { id: genId(), title, goal, start, monthly, entries: [], created: new Date().toISOString() };
+      setData((d) => ({ ...d, goals: [...d.goals, g] }));
+      setOpenId(g.id);
+    }
+    setForm(null);
   }
+
+  function deleteGoal(g) {
+    if (!window.confirm(`«${g.title}» зорилгыг бүх хуримтлалын түүхтэй нь устгах уу?`)) return;
+    setData((d) => ({ ...d, goals: d.goals.filter((x) => x.id !== g.id) }));
+    setOpenId(null);
+  }
+
+  const wrapStyle = { background: COLORS.paper, minHeight: "100vh", fontFamily: "'Inter', sans-serif" };
 
   if (!loaded) {
     return (
-      <div
-        className="min-h-screen flex items-center justify-center"
-        style={{ background: COLORS.paper, color: COLORS.inkSoft, fontFamily: "'Inter', sans-serif" }}
-      >
+      <div className="min-h-screen flex items-center justify-center" style={{ ...wrapStyle, color: COLORS.inkSoft }}>
         Уншиж байна...
       </div>
     );
   }
 
-  const totalAdded = data.entries.reduce((s, en) => s + en.amount, 0);
-  const current = data.start + totalAdded;
-  const remaining = Math.max(data.goal - current, 0);
-  const pct = data.goal > 0 ? Math.min((current / data.goal) * 100, 100) : 0;
+  const stats = (g) => savingsStats(g);
+  const total = goals.reduce((s, g) => s + stats(g).current, 0);
+  const totalMonthly = goals.reduce((s, g) => s + (stats(g).remaining > 0 ? g.monthly || 0 : 0), 0);
 
-  const oldestEntry = data.entries[data.entries.length - 1];
-  const daysSinceFirst = oldestEntry
-    ? Math.max(1, Math.ceil((Date.now() - new Date(oldestEntry.date).getTime()) / 86400000))
-    : 0;
-  const avgDaily = daysSinceFirst > 0 ? totalAdded / daysSinceFirst : 0;
-  const daysToGoal = avgDaily > 0 ? Math.ceil(remaining / avgDaily) : null;
-  const projectedDate = daysToGoal ? new Date(Date.now() + daysToGoal * 86400000) : null;
+  const goalForm = form && (
+    <div className="rounded-2xl p-4 mb-4 space-y-3" style={card}>
+      <h3 className="text-sm font-semibold" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>
+        {form.id ? "Зорилго засах" : "Шинэ зорилго"}
+      </h3>
+      <div>
+        <label className="text-xs" style={{ color: COLORS.inkSoft }}>Зорилгын нэр</label>
+        <input
+          value={form.title}
+          onChange={(e) => setForm({ ...form, title: e.target.value })}
+          placeholder="Жишээ: Гэрийн урьдчилгаа, Аялал"
+          className="w-full rounded-lg px-3 py-2 text-sm mt-1"
+          style={inputSt}
+        />
+        {!form.id && (
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {["Гэрийн урьдчилгаа", "Аялал", "Нөөц сан", "Хурим", "Машин"].map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setForm({ ...form, title: t })}
+                className="rounded-full px-3 py-1 text-xs"
+                style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="text-xs" style={{ color: COLORS.inkSoft }}>Зорилгын дүн ₮</label>
+          <MoneyInput value={form.goal} onChange={(v) => setForm({ ...form, goal: v })} placeholder="50,000,000" className="w-full rounded-lg px-3 py-2 text-sm mt-1" style={inputSt} />
+        </div>
+        <div>
+          <label className="text-xs" style={{ color: COLORS.inkSoft }}>Одоо байгаа дүн ₮</label>
+          <MoneyInput value={form.start} onChange={(v) => setForm({ ...form, start: v })} placeholder="0" className="w-full rounded-lg px-3 py-2 text-sm mt-1" style={inputSt} />
+        </div>
+      </div>
+      <div>
+        <label className="text-xs" style={{ color: COLORS.inkSoft }}>Сард хуримтлуулах дүн ₮ (заавал биш)</label>
+        <MoneyInput value={form.monthly} onChange={(v) => setForm({ ...form, monthly: v })} placeholder="1,000,000" className="w-full rounded-lg px-3 py-2 text-sm mt-1" style={inputSt} />
+        {(() => {
+          const g = parseFloat(form.goal) || 0, s = parseFloat(form.start) || 0, m = parseFloat(form.monthly) || 0;
+          if (!(g > s) || !m) return <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>Оруулбал Төлөвлөгөө хэсэгт сар бүрийн үлдэгдлээс хасч тооцно.</p>;
+          const n = Math.ceil((g - s) / m);
+          const d = new Date(); d.setMonth(d.getMonth() + n);
+          return <p className="text-xs mt-1" style={{ color: COLORS.forest }}>≈ {n} сарын дараа ({formatDateInput(d).slice(0, 7)}) зорилгодоо хүрнэ.</p>;
+        })()}
+      </div>
+      {error && <p className="text-xs" style={{ color: COLORS.wine }}>{error}</p>}
+      <div className="flex gap-2">
+        <button onClick={saveGoal} className="flex-1 rounded-lg py-2 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream }}>Хадгалах</button>
+        <button onClick={() => { setForm(null); setError(""); }} className="flex-1 rounded-lg py-2 text-sm" style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}>Болих</button>
+      </div>
+    </div>
+  );
+
+  const newGoalForm = () => ({ title: "", goal: "", start: "", monthly: "" });
 
   return (
-    <div style={{ background: COLORS.paper, minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+    <div style={wrapStyle}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap');
         * { box-sizing: border-box; }
         button:focus-visible, input:focus-visible { outline: 2px solid ${COLORS.ochre}; outline-offset: 1px; }
       `}</style>
 
-      <div className="max-w-2xl mx-auto px-4 py-6 md:py-10 pb-24">
+      <div className="max-w-3xl mx-auto px-4 py-6 md:py-10 pb-24">
         <header className="mb-6 flex items-center gap-3">
           <button
-            onClick={onBack}
+            onClick={open ? () => { setOpenId(null); setForm(null); setError(""); } : onBack}
             aria-label="Буцах"
             className="rounded-full p-2 shrink-0"
             style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.inkSoft }}
           >
             <ArrowLeft size={16} />
           </button>
-          <div>
-            <p
-              className="text-xs uppercase mb-1"
-              style={{ fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.08em", color: COLORS.inkSoft }}
-            >
-              Хадгаламж
+          <div className="min-w-0">
+            <p className="text-xs uppercase mb-1" style={{ fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.08em", color: COLORS.inkSoft }}>
+              {open ? "Хадгаламжийн зорилго" : "Хадгаламж"}
             </p>
-            <h1
-              className="text-xl md:text-2xl font-semibold"
-              style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
-            >
-              {data.title || (data.goal > 0 || (data.entries || []).length > 0 ? "Талбайн урьдчилгааны хадгаламж" : "Миний хадгаламж")}
+            <h1 className="text-xl md:text-2xl font-semibold truncate" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>
+              {open ? open.title : "Миний хуримтлал"}
             </h1>
           </div>
         </header>
 
         {saveError && (
-          <p className="text-xs mb-4" style={{ color: COLORS.wine }}>
-            Хадгалахад алдаа гарлаа. Сүлжээгээ шалгаад дахин оролдоорой.
-          </p>
+          <p className="text-xs mb-4" style={{ color: COLORS.wine }}>Хадгалахад алдаа гарлаа. Сүлжээгээ шалгаад дахин оролдоорой.</p>
         )}
 
-        <div
-          className="rounded-2xl p-4 mb-4"
-          style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
-        >
-          <div className="flex items-start justify-between mb-2">
-            <div>
-              <p
-                className="text-2xl font-semibold"
-                style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.forest }}
-              >
-                {fmtSavings(current)}
-              </p>
-              <p className="text-xs mt-0.5" style={{ color: COLORS.inkSoft }}>
-                Зорилго: {fmtSavings(data.goal)}
-              </p>
-            </div>
-            <button
-              onClick={() => {
-                setGoalInput(String(data.goal));
-                setTitleInput(data.title || "");
-                setStartInput(String(data.start));
-                setEditingGoal(true);
-              }}
-              className="text-xs shrink-0"
-              style={{ color: COLORS.inkSoft, textDecoration: "underline" }}
-            >
-              Засах
-            </button>
-          </div>
-
-          {editingGoal && (
-            <div
-              className="rounded-xl p-3 mb-3 space-y-2"
-              style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}` }}
-            >
-              <div>
-                <label className="text-xs" style={{ color: COLORS.inkSoft }}>Хадгаламжийн нэр (жишээ: Гэрийн урьдчилгаа, Аялал)</label>
-                <input
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                  placeholder="Миний хадгаламж"
-                  className="w-full rounded-lg px-3 py-2 text-sm mt-1"
-                  style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
-                />
-              </div>
-              <div>
-                <label className="text-xs" style={{ color: COLORS.inkSoft }}>Эхлэх дүн (одоо байгаа)</label>
-                <MoneyInput
-                  value={startInput}
-                  onChange={setStartInput}
-                  className="w-full rounded-lg px-3 py-2 text-sm mt-1"
-                  style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
-                />
-              </div>
-              <div>
-                <label className="text-xs" style={{ color: COLORS.inkSoft }}>Зорилго</label>
-                <MoneyInput
-                  value={goalInput}
-                  onChange={setGoalInput}
-                  className="w-full rounded-lg px-3 py-2 text-sm mt-1"
-                  style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
-                />
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={saveGoalEdit}
-                  className="flex-1 rounded-lg py-2 text-sm font-medium"
-                  style={{ background: COLORS.forest, color: COLORS.cream }}
-                >
-                  Хадгалах
-                </button>
-                <button
-                  onClick={() => setEditingGoal(false)}
-                  className="flex-1 rounded-lg py-2 text-sm"
-                  style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
-                >
-                  Болих
+        {!open && (
+          <>
+            {goals.length === 0 && !form && (
+              <div className="rounded-2xl p-6 text-center mb-4" style={{ ...card, borderStyle: "dashed" }}>
+                <div className="mx-auto mb-3 flex items-center justify-center rounded-full" style={{ width: 48, height: 48, background: COLORS.forestSoft, color: COLORS.forest }}>
+                  <PiggyBank size={22} />
+                </div>
+                <h2 className="text-base font-semibold mb-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>
+                  Эхний зорилгоо тавья
+                </h2>
+                <p className="text-sm mb-4" style={{ color: COLORS.inkSoft }}>
+                  Юунд хуримтлуулж байгаагаа нэрлээд, хэдэн төгрөг хэрэгтэйг бичнэ. Хуримтлал нэмэх тусам явц, хүрэх огноо харагдана.
+                </p>
+                <button onClick={() => { setError(""); setForm(newGoalForm()); }} className="rounded-lg px-5 py-2.5 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream }}>
+                  + Зорилго тавих
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="rounded-full overflow-hidden" style={{ background: COLORS.paperDeep, height: 12 }}>
-            <div
-              style={{
-                background: COLORS.forest,
-                height: "100%",
-                width: `${pct}%`,
-                transition: "width 0.3s",
-              }}
-            />
-          </div>
-          <p className="text-xs mt-2" style={{ color: COLORS.inkSoft }}>
-            {pct.toFixed(1)}% дүүрсэн · дутуу {fmtSavings(remaining)}
-          </p>
-        </div>
+            {goals.length > 0 && (
+              <div className="grid grid-cols-2 gap-3 mb-4">
+                <div className="rounded-2xl p-3" style={card}>
+                  <p className="text-xs" style={{ color: COLORS.inkSoft }}>Нийт хуримтлал</p>
+                  <p className="text-lg font-semibold mt-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.forest }}>{fmtSavings(total)}</p>
+                </div>
+                <div className="rounded-2xl p-3" style={card}>
+                  <p className="text-xs" style={{ color: COLORS.inkSoft }}>Сард хуримтлуулахаар төлөвлөсөн</p>
+                  <p className="text-lg font-semibold mt-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>{totalMonthly > 0 ? fmtSavings(totalMonthly) : "—"}</p>
+                </div>
+              </div>
+            )}
 
-        <div className="grid grid-cols-2 gap-3 mb-4">
-          <div
-            className="rounded-2xl p-3"
-            style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
-          >
-            <p className="text-xs" style={{ color: COLORS.inkSoft }}>Өдрийн дундаж</p>
-            <p
-              className="text-base font-semibold mt-1"
-              style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
-            >
-              {avgDaily > 0 ? fmtSavings(avgDaily) : "—"}
-            </p>
-          </div>
-          <div
-            className="rounded-2xl p-3"
-            style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
-          >
-            <p className="text-xs" style={{ color: COLORS.inkSoft }}>Таамаг огноо</p>
-            <p
-              className="text-base font-semibold mt-1"
-              style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
-            >
-              {projectedDate ? projectedDate.toLocaleDateString("sv-SE") : "—"}
-            </p>
-          </div>
-        </div>
+            {goalForm}
 
-        <div
-          className="rounded-2xl p-4 mb-4"
-          style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
-        >
-          <h3
-            className="text-sm font-semibold mb-3"
-            style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
-          >
-            Хуримтлал нэмэх
-          </h3>
-          <div className="space-y-2">
-            <MoneyInput
-              placeholder="Дүн (жишээ: 45,000)"
-              value={amount}
-              onChange={setAmount}
-              className="w-full rounded-lg px-3 py-2 text-sm"
-              style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
-            />
-            <input
-              type="text"
-              placeholder="Тэмдэглэл (сонголтоор)"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              className="w-full rounded-lg px-3 py-2 text-sm"
-              style={{ background: COLORS.paper, border: `1px solid ${COLORS.line}`, color: COLORS.ink }}
-            />
-            {error && <p className="text-xs" style={{ color: COLORS.wine }}>{error}</p>}
-            <button
-              onClick={addEntry}
-              className="rounded-lg px-4 py-2 text-sm font-medium"
-              style={{ background: COLORS.forest, color: COLORS.cream }}
-            >
-              + Нэмэх
-            </button>
-          </div>
-        </div>
-
-        <div
-          className="rounded-2xl p-4"
-          style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}
-        >
-          <h3
-            className="text-sm font-semibold mb-3"
-            style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}
-          >
-            Түүх ({data.entries.length})
-          </h3>
-          {data.entries.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-6" style={{ color: COLORS.inkSoft }}>
-              <Inbox size={22} />
-              <p className="text-xs mt-2">Одоогоор бичлэг алга</p>
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {data.entries.map((en) => (
-                <div
-                  key={en.id}
-                  className="flex items-center justify-between py-2"
-                  style={{ borderBottom: `1px solid ${COLORS.line}` }}
-                >
-                  <div>
-                    <p className="text-sm" style={{ color: COLORS.ink }}>{en.note}</p>
-                    <p className="text-xs" style={{ color: COLORS.inkSoft }}>
-                      {new Date(en.date).toLocaleDateString("sv-SE")}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium" style={{ color: COLORS.forest }}>
-                      +{fmtSavings(en.amount)}
-                    </span>
+            {goals.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                {goals.map((g) => {
+                  const s = stats(g);
+                  const done = s.goal > 0 && s.current >= s.goal;
+                  return (
                     <button
-                      onClick={() => removeEntry(en.id)}
-                      aria-label="Устгах"
-                      style={{ color: COLORS.wine }}
+                      key={g.id}
+                      onClick={() => { setOpenId(g.id); setForm(null); setError(""); }}
+                      className="rounded-2xl p-4 text-left"
+                      style={card}
                     >
-                      <Trash2 size={14} />
+                      <div className="flex items-start justify-between gap-2 mb-1">
+                        <p className="text-sm font-semibold truncate" style={{ color: COLORS.ink }}>{g.title}</p>
+                        {done && <span className="text-xs shrink-0" style={{ color: COLORS.forest }}>✓ Биелсэн</span>}
+                      </div>
+                      <p className="text-lg font-semibold" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.forest }}>{fmtSavings(s.current)}</p>
+                      <p className="text-xs mb-2" style={{ color: COLORS.inkSoft }}>Зорилго: {fmtSavings(g.goal)}</p>
+                      <div className="rounded-full overflow-hidden" style={{ background: COLORS.paperDeep, height: 8 }}>
+                        <div style={{ background: COLORS.forest, height: "100%", width: `${s.pct}%`, transition: "width 0.3s" }} />
+                      </div>
+                      <p className="text-xs mt-2" style={{ color: COLORS.inkSoft }}>
+                        {s.pct.toFixed(1)}% · {g.monthly > 0 ? `сард ${fmtSavings(g.monthly)}` : "сарын төлөвлөгөөгүй"}
+                      </p>
                     </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {goals.length > 0 && !form && (
+              <button onClick={() => { setError(""); setForm(newGoalForm()); }} className="w-full rounded-2xl py-3 text-sm" style={{ border: `1px dashed ${COLORS.line}`, color: COLORS.inkSoft, background: "transparent" }}>
+                + Шинэ зорилго нэмэх
+              </button>
+            )}
+          </>
+        )}
+
+        {open && (() => {
+          const s = stats(open);
+          const planDate = (() => {
+            if (!open.monthly || s.remaining <= 0) return null;
+            const d = new Date(); d.setMonth(d.getMonth() + Math.ceil(s.remaining / open.monthly));
+            return d;
+          })();
+          return (
+            <>
+              {goalForm}
+              <div className="rounded-2xl p-4 mb-4" style={card}>
+                <div className="flex items-start justify-between mb-2">
+                  <div>
+                    <p className="text-2xl font-semibold" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.forest }}>{fmtSavings(s.current)}</p>
+                    <p className="text-xs mt-0.5" style={{ color: COLORS.inkSoft }}>Зорилго: {fmtSavings(open.goal)}</p>
+                  </div>
+                  <div className="flex gap-3 shrink-0">
+                    <button
+                      onClick={() => { setError(""); setForm({ id: open.id, title: open.title, goal: String(open.goal), start: String(open.start || 0), monthly: open.monthly ? String(open.monthly) : "" }); }}
+                      className="text-xs" style={{ color: COLORS.inkSoft, textDecoration: "underline" }}
+                    >
+                      Засах
+                    </button>
+                    <button onClick={() => deleteGoal(open)} className="text-xs" style={{ color: COLORS.wine, textDecoration: "underline" }}>Устгах</button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+                <div className="rounded-full overflow-hidden" style={{ background: COLORS.paperDeep, height: 12 }}>
+                  <div style={{ background: COLORS.forest, height: "100%", width: `${s.pct}%`, transition: "width 0.3s" }} />
+                </div>
+                <p className="text-xs mt-2" style={{ color: COLORS.inkSoft }}>
+                  {s.remaining > 0 ? `${s.pct.toFixed(1)}% дүүрсэн · дутуу ${fmtSavings(s.remaining)}` : "🎉 Зорилгодоо хүрлээ!"}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+                <div className="rounded-2xl p-3" style={card}>
+                  <p className="text-xs" style={{ color: COLORS.inkSoft }}>Өдрийн дундаж</p>
+                  <p className="text-base font-semibold mt-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>{s.avgDaily > 0 ? fmtSavings(s.avgDaily) : "—"}</p>
+                </div>
+                <div className="rounded-2xl p-3" style={card}>
+                  <p className="text-xs" style={{ color: COLORS.inkSoft }}>Таамаг огноо (түүхээр)</p>
+                  <p className="text-base font-semibold mt-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>{s.projected ? s.projected.toLocaleDateString("sv-SE") : "—"}</p>
+                </div>
+                <div className="rounded-2xl p-3 col-span-2 sm:col-span-1" style={card}>
+                  <p className="text-xs" style={{ color: COLORS.inkSoft }}>Төлөвлөгөөгөөр {open.monthly > 0 ? `(сард ${fmtSavings(open.monthly)})` : ""}</p>
+                  <p className="text-base font-semibold mt-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>{planDate ? formatDateInput(planDate).slice(0, 7) : "—"}</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl p-4 mb-4" style={card}>
+                <h3 className="text-sm font-semibold mb-3" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>Хуримтлал нэмэх</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <MoneyInput placeholder="Дүн (жишээ: 45,000)" value={amount} onChange={setAmount} className="w-full rounded-lg px-3 py-2 text-sm" style={inputSt} />
+                  <input type="text" placeholder="Тэмдэглэл (сонголтоор)" value={note} onChange={(e) => setNote(e.target.value)} className="w-full rounded-lg px-3 py-2 text-sm" style={inputSt} />
+                </div>
+                {error && !form && <p className="text-xs mt-2" style={{ color: COLORS.wine }}>{error}</p>}
+                <button onClick={addEntry} className="rounded-lg px-4 py-2 text-sm font-medium mt-2" style={{ background: COLORS.forest, color: COLORS.cream }}>+ Нэмэх</button>
+              </div>
+
+              <div className="rounded-2xl p-4" style={card}>
+                <h3 className="text-sm font-semibold mb-3" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>Түүх ({open.entries.length})</h3>
+                {open.entries.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-6" style={{ color: COLORS.inkSoft }}>
+                    <Inbox size={22} />
+                    <p className="text-xs mt-2">Одоогоор бичлэг алга. Эхний хуримтлалаа дээрээс нэмээрэй.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {open.entries.map((en) => (
+                      <div key={en.id} className="flex items-center justify-between py-2" style={{ borderBottom: `1px solid ${COLORS.line}` }}>
+                        <div>
+                          <p className="text-sm" style={{ color: COLORS.ink }}>{en.note}</p>
+                          <p className="text-xs" style={{ color: COLORS.inkSoft }}>{new Date(en.date).toLocaleDateString("sv-SE")}</p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-medium" style={{ color: COLORS.forest }}>+{fmtSavings(en.amount)}</span>
+                          <button onClick={() => removeEntry(en.id)} aria-label="Устгах" style={{ color: COLORS.wine }}><Trash2 size={14} /></button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          );
+        })()}
       </div>
     </div>
   );
