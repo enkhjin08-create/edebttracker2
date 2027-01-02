@@ -106,6 +106,7 @@ function MoneyInput({ value, onChange, ...props }) {
 
 // What's new — newest first. Add an entry with a higher id to notify users again.
 const UPDATES = [
+  { id: 19, date: "2027-01-02", title: "Өдөр бүрийн төлбөр, хуримтлал", text: "Автоматаар татагддаг зээл, төлбөрийн өнгөрсөн өдрүүдийг нэг дор «төлсөн» болгох товч нэмлээ (нүүр хуудасны шар мэдэгдэл). Хадгаламжид «өдөр бүр хуримтлуулах дүн» оруулбал өнгөрсөн өдрүүдийг нэг товчоор нэмнэ." },
   { id: 18, date: "2027-01-02", title: "Хадгаламж шинэчлэгдлээ", text: "Одоо хэд хэдэн хадгаламжийн зорилго тавьж болно (гэр, аялал, нөөц сан...). Зорилго бүрд сард хуримтлуулах дүн оруулбал Төлөвлөгөө хэсэг сар бүрийн үлдэгдлээс хасч тооцно. Хуучин хадгаламж автоматаар нэг зорилго болж шилжсэн. Хуудас өргөн болсон." },
   { id: 17, date: "2026-12-29", title: "Премиум", text: "Хуанли, төлбөрийн бүртгэл үнэгүй хэвээр. Зээл, Төлөвлөгөө, Хадгаламж хэсэг 14 хоногийн туршилтын дараа (бүртгүүлснээс хойш) премиум (5,500₮/сар) болно." },
   { id: 16, date: "2026-12-28", title: "Төлөвлөгөө", text: "Зээл хуудсанд «Төлөвлөгөө» нэмэгдлээ: орлогын эх үүсвэрээ оруулбал сар бүр төлбөрөө төлөөд хэд үлдэх, дутах сар, хамгийн их үлдэх саруудыг харуулна." },
@@ -200,6 +201,25 @@ function loanSummary(entry) {
   const total = (entry.customDates || []).length * amt;
   const paid = (entry.paidDates || []).length * amt;
   return { total, paid, remaining: total - paid };
+}
+
+// unpaid "owe" payments whose date is before today, looking back 3 months
+function pastUnpaidGroups(entries) {
+  const now = new Date();
+  const todayStr = formatDateInput(now);
+  const owe = entries.filter((e) => e.type === "owe");
+  const groups = {};
+  for (let back = 2; back >= 0; back--) {
+    const dt = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    getOccurrencesForMonth(owe, dt.getFullYear(), dt.getMonth()).forEach((o) => {
+      if (o.isPaid) return;
+      if (formatDateInput(new Date(dt.getFullYear(), dt.getMonth(), o.day)) >= todayStr) return;
+      const g = groups[o.entry.id] || (groups[o.entry.id] = { entry: o.entry, keys: [], total: 0 });
+      g.keys.push(o.occKey);
+      g.total += Number(o.entry.amount) || 0;
+    });
+  }
+  return Object.values(groups);
 }
 
 function getOccurrencesForMonth(entries, year, month) {
@@ -2408,16 +2428,39 @@ function SavingsSection({ onBack }) {
     if (!title) return setError("Зорилгын нэрээ оруулна уу");
     if (!goal || goal <= 0) return setError("Зорилгын дүнгээ оруулна уу");
     const start = Math.max(0, parseFloat(form.start) || 0);
-    const monthly = Math.max(0, parseFloat(form.monthly) || 0);
+    const daily = Math.max(0, parseFloat(form.daily) || 0);
+    const monthly = daily > 0 ? Math.round((daily * 365) / 12) : Math.max(0, parseFloat(form.monthly) || 0);
+    const yesterday = formatDateInput(new Date(Date.now() - 86400000));
     setError("");
     if (form.id) {
-      patchGoal(form.id, (g) => ({ ...g, title, goal, start, monthly }));
+      patchGoal(form.id, (g) => ({ ...g, title, goal, start, monthly, daily, lastDaily: daily > 0 ? (g.daily > 0 && g.lastDaily ? g.lastDaily : yesterday) : "" }));
     } else {
-      const g = { id: genId(), title, goal, start, monthly, entries: [], created: new Date().toISOString() };
+      const g = { id: genId(), title, goal, start, monthly, daily, lastDaily: daily > 0 ? yesterday : "", entries: [], created: new Date().toISOString() };
       setData((d) => ({ ...d, goals: [...d.goals, g] }));
       setOpenId(g.id);
     }
     setForm(null);
+  }
+
+  // add one entry per day since the last credited day, up to and including today
+  function missedDays(g) {
+    if (!(g.daily > 0) || !g.lastDaily) return [];
+    const out = [];
+    const end = formatDateInput(new Date());
+    for (let d = new Date(g.lastDaily + "T00:00:00"), i = 0; i < 400; i++) {
+      d.setDate(d.getDate() + 1);
+      const ds = formatDateInput(d);
+      if (ds > end) break;
+      out.push(ds);
+    }
+    return out;
+  }
+
+  function addMissedDays(g) {
+    const days = missedDays(g);
+    if (!days.length) return;
+    const items = days.map((ds) => ({ id: genId(), amount: g.daily, note: "Өдрийн хуримтлал", date: ds + "T12:00:00.000Z" }));
+    patchGoal(g.id, (x) => ({ ...x, entries: [...items.reverse(), ...x.entries], lastDaily: days[days.length - 1] }));
   }
 
   function deleteGoal(g) {
@@ -2481,6 +2524,12 @@ function SavingsSection({ onBack }) {
         </div>
       </div>
       <div>
+        <label className="text-xs" style={{ color: COLORS.inkSoft }}>Өдөр бүр хуримтлуулах дүн ₮ (заавал биш)</label>
+        <MoneyInput value={form.daily} onChange={(v) => setForm({ ...form, daily: v })} placeholder="20,000" className="w-full rounded-lg px-3 py-2 text-sm mt-1" style={inputSt} />
+        <p className="text-xs mt-1" style={{ color: COLORS.inkSoft }}>Оруулбал өдөр бүр орж ирээд «өнгөрсөн өдрүүдийг нэмэх» товч гарна. Сарын дүнг өөрөө тооцно.</p>
+      </div>
+      {!(parseFloat(form.daily) > 0) && (
+      <div>
         <label className="text-xs" style={{ color: COLORS.inkSoft }}>Сард хуримтлуулах дүн ₮ (заавал биш)</label>
         <MoneyInput value={form.monthly} onChange={(v) => setForm({ ...form, monthly: v })} placeholder="1,000,000" className="w-full rounded-lg px-3 py-2 text-sm mt-1" style={inputSt} />
         {(() => {
@@ -2491,6 +2540,7 @@ function SavingsSection({ onBack }) {
           return <p className="text-xs mt-1" style={{ color: COLORS.forest }}>≈ {n} сарын дараа ({formatDateInput(d).slice(0, 7)}) зорилгодоо хүрнэ.</p>;
         })()}
       </div>
+      )}
       {error && <p className="text-xs" style={{ color: COLORS.wine }}>{error}</p>}
       <div className="flex gap-2">
         <button onClick={saveGoal} className="flex-1 rounded-lg py-2 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream }}>Хадгалах</button>
@@ -2499,7 +2549,7 @@ function SavingsSection({ onBack }) {
     </div>
   );
 
-  const newGoalForm = () => ({ title: "", goal: "", start: "", monthly: "" });
+  const newGoalForm = () => ({ title: "", goal: "", start: "", monthly: "", daily: "" });
 
   return (
     <div style={wrapStyle}>
@@ -2623,7 +2673,7 @@ function SavingsSection({ onBack }) {
                   </div>
                   <div className="flex gap-3 shrink-0">
                     <button
-                      onClick={() => { setError(""); setForm({ id: open.id, title: open.title, goal: String(open.goal), start: String(open.start || 0), monthly: open.monthly ? String(open.monthly) : "" }); }}
+                      onClick={() => { setError(""); setForm({ id: open.id, title: open.title, goal: String(open.goal), start: String(open.start || 0), monthly: open.monthly && !(open.daily > 0) ? String(open.monthly) : "", daily: open.daily ? String(open.daily) : "" }); }}
                       className="text-xs" style={{ color: COLORS.inkSoft, textDecoration: "underline" }}
                     >
                       Засах
@@ -2653,6 +2703,16 @@ function SavingsSection({ onBack }) {
                   <p className="text-base font-semibold mt-1" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>{planDate ? formatDateInput(planDate).slice(0, 7) : "—"}</p>
                 </div>
               </div>
+
+              {(() => {
+                const n = missedDays(open).length;
+                if (!n || s.remaining <= 0) return null;
+                return (
+                  <button onClick={() => addMissedDays(open)} className="w-full rounded-2xl p-3 mb-4 text-sm text-left" style={{ background: COLORS.forestSoft, color: COLORS.forest, border: `1px solid ${COLORS.line}` }}>
+                    ✅ Өдөр бүрийн {fmtSavings(open.daily)} — {n} өдрийн хуримтлал ({fmtSavings(n * open.daily)}) нэмэх
+                  </button>
+                );
+              })()}
 
               <div className="rounded-2xl p-4 mb-4" style={card}>
                 <h3 className="text-sm font-semibold mb-3" style={{ fontFamily: "'Space Grotesk', sans-serif", color: COLORS.ink }}>Хуримтлал нэмэх</h3>
@@ -3310,6 +3370,25 @@ export default function DebtTracker() {
   const numDaysView = daysInMonth(viewYear, viewMonth);
   const firstDayWeekday = (new Date(viewYear, viewMonth, 1).getDay() + 6) % 7; // Monday=0
 
+  const pastGroups = useMemo(() => pastUnpaidGroups(entries), [entries]);
+  const [catchUp, setCatchUp] = useState(null); // { [entryId]: boolean } while the dialog is open
+
+  function applyCatchUp() {
+    const chosen = pastGroups.filter((g) => catchUp[g.entry.id]);
+    setEntries((prev) =>
+      prev.map((e) => {
+        const g = chosen.find((x) => x.entry.id === e.id);
+        if (!g) return e;
+        const schedule = getScheduleType(e);
+        if (schedule === "monthly") return { ...e, paidMonths: Array.from(new Set([...(e.paidMonths || []), ...g.keys])) };
+        if (schedule === "custom" || schedule === "weekly" || schedule === "daily")
+          return { ...e, paidDates: Array.from(new Set([...(e.paidDates || []), ...g.keys])) };
+        return { ...e, isPaid: true };
+      })
+    );
+    setCatchUp(null);
+  }
+
   function togglePaid(occ) {
     setEntries((prev) =>
       prev.map((e) => {
@@ -3527,6 +3606,16 @@ export default function DebtTracker() {
             style={{ background: hasPremium ? COLORS.forestSoft : COLORS.wineSoft, color: hasPremium ? COLORS.forest : COLORS.wine, border: `1px solid ${COLORS.line}` }}
           >
             ⭐ {premiumLabel}{hasPremium ? " · Авах / сунгах →" : " — Зээл, Төлөвлөгөө, Хадгаламж түгжигдсэн · Авах →"}
+          </button>
+        )}
+
+        {pastGroups.length > 0 && (
+          <button
+            onClick={() => setCatchUp(Object.fromEntries(pastGroups.map((g) => [g.entry.id, true])))}
+            className="w-full text-left text-xs rounded-xl px-3 py-2 mb-3"
+            style={{ background: COLORS.ochreSoft || COLORS.cream, color: COLORS.ink, border: `1px solid ${COLORS.ochre}` }}
+          >
+            ✅ {pastGroups.reduce((a, g) => a + g.keys.length, 0)} өнгөрсөн төлбөр тэмдэглэгдээгүй байна · Автоматаар татагдсан бол нэг дор «төлсөн» болгох →
           </button>
         )}
 
@@ -3889,6 +3978,31 @@ export default function DebtTracker() {
       >
         <Plus size={20} />
       </button>
+
+      {catchUp && (
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ background: "rgba(38,32,24,0.45)" }} onClick={() => setCatchUp(null)}>
+          <div className="w-full md:max-w-md rounded-t-2xl md:rounded-2xl p-4 max-h-[90vh] overflow-y-auto" style={{ background: COLORS.paper }} onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-semibold mb-1">Өнгөрсөн төлбөрүүдийг тэмдэглэх</h2>
+            <p className="text-xs mb-3" style={{ color: COLORS.inkSoft }}>Сүүлийн 3 сарын, өнөөдрөөс өмнөх төлөөгүй төлбөрүүд. Автоматаар татагддаг зүйлээ сонгоод «Төлсөн» болго.</p>
+            <div className="space-y-2 mb-3">
+              {pastGroups.map((g) => (
+                <label key={g.entry.id} className="flex items-center gap-3 rounded-xl p-3 cursor-pointer" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>
+                  <input type="checkbox" checked={!!catchUp[g.entry.id]} onChange={(e) => setCatchUp({ ...catchUp, [g.entry.id]: e.target.checked })} />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-medium truncate">{g.entry.name}</span>
+                    <span className="block text-xs" style={{ color: COLORS.inkSoft }}>{g.keys.length} удаагийн төлбөр</span>
+                  </span>
+                  <span className="text-sm" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{fmtAmount(g.total)}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => setCatchUp(null)} className="flex-1 rounded-lg py-2.5 text-sm" style={{ background: COLORS.cream, border: `1px solid ${COLORS.line}` }}>Болих</button>
+              <button onClick={applyCatchUp} disabled={!Object.values(catchUp).some(Boolean)} className="flex-1 rounded-lg py-2.5 text-sm font-medium" style={{ background: COLORS.forest, color: COLORS.cream, opacity: Object.values(catchUp).some(Boolean) ? 1 : 0.5 }}>Төлсөн гэж тэмдэглэх</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalState && (
         <EntryModal
